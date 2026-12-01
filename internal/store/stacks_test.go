@@ -174,3 +174,48 @@ func TestSeenPresentMigration(t *testing.T) {
 		}
 	}
 }
+
+func TestSetStackIntent(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	if err := s.SyncStacks(ctx, []string{"web"}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.StackByName(ctx, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Backup != BackupRequired || st.Run != RunAlways || st.StandbyNote != "" {
+		t.Fatalf("defaults: %+v", st)
+	}
+
+	steps := []struct {
+		backup   BackupIntent
+		run      RunIntent
+		note     string
+		wantNote string
+	}{
+		{BackupNotNeeded, RunStandby, "moving from nas01", "moving from nas01"},
+		{BackupRequired, RunOnDemand, "dropped", ""}, // a note only stays with standby
+	}
+	for i, step := range steps {
+		if err := s.SetStackIntent(ctx, st.ID, step.backup, step.run, step.note); err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+		list, err := s.StackSummaries(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := list[0].Stack
+		if got.Backup != step.backup || got.Run != step.run || got.StandbyNote != step.wantNote {
+			t.Errorf("step %d: got %+v", i, got)
+		}
+	}
+
+	if err := s.SetStackIntent(ctx, st.ID, "bogus", RunAlways, ""); err == nil {
+		t.Error("an invalid intent was stored")
+	}
+	if err := s.SetStackIntent(ctx, 999, BackupRequired, RunAlways, ""); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown stack: %v", err)
+	}
+}

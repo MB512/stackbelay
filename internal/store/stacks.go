@@ -25,6 +25,54 @@ type Stack struct {
 	// SourceHost is the host whose snapshots the stack lists and restores
 	// (restic --host); "" = this host. Backups always use this host's name.
 	SourceHost string
+	// Backup and Run are the admin's intent for the stack (issue #51);
+	// StandbyNote is the admin's note while Run is RunStandby.
+	Backup      BackupIntent
+	Run         RunIntent
+	StandbyNote string
+}
+
+// BackupIntent says whether a stack is expected to be backed up (issue #51).
+type BackupIntent string
+
+// Backup intents.
+const (
+	BackupRequired  BackupIntent = "required"
+	BackupNotNeeded BackupIntent = "not_needed"
+)
+
+// Valid reports whether b is one of the backup intents.
+func (b BackupIntent) Valid() bool { return b == BackupRequired || b == BackupNotNeeded }
+
+// RunIntent says whether a stack is expected to run (issue #51).
+type RunIntent string
+
+// Run intents.
+const (
+	RunAlways   RunIntent = "always"    // expected to run
+	RunOnDemand RunIntent = "on_demand" // started when needed; stopped is normal
+	RunStandby  RunIntent = "standby"   // here but not live yet (e.g. the target of a move)
+)
+
+// Valid reports whether r is one of the run intents.
+func (r RunIntent) Valid() bool { return r == RunAlways || r == RunOnDemand || r == RunStandby }
+
+// BackupNotNeeded reports whether the stack is not expected to be backed up.
+func (st Stack) BackupNotNeeded() bool { return st.Backup == BackupNotNeeded }
+
+// OnDemand reports whether the stack is only started when needed.
+func (st Stack) OnDemand() bool { return st.Run == RunOnDemand }
+
+// Standby reports whether the stack is here but not live yet.
+func (st Stack) Standby() bool { return st.Run == RunStandby }
+
+// stackColumns are the columns of a Stack, in the order of scanStack's
+// arguments (table alias s).
+const stackColumns = `s.id, s.name, s.present, s.seen_present, s.source_host, s.backup_intent, s.run_intent, s.standby_note`
+
+// stackFields returns the scan targets of stackColumns.
+func stackFields(st *Stack) []any {
+	return []any{&st.ID, &st.Name, &st.Present, &st.SeenPresent, &st.SourceHost, &st.Backup, &st.Run, &st.StandbyNote}
 }
 
 // SyncStacks mirrors the result of a discovery run: discovered names are
@@ -49,7 +97,7 @@ func (s *Store) SyncStacks(ctx context.Context, discovered []string) error {
 
 // ListStacks returns all stacks ordered by name.
 func (s *Store) ListStacks(ctx context.Context) ([]Stack, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, present, seen_present, source_host FROM stacks ORDER BY name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+stackColumns+` FROM stacks s ORDER BY s.name`)
 	if err != nil {
 		return nil, fmt.Errorf("listing stacks: %w", err)
 	}
@@ -59,7 +107,7 @@ func (s *Store) ListStacks(ctx context.Context) ([]Stack, error) {
 	var out []Stack
 	for rows.Next() {
 		var st Stack
-		if err := rows.Scan(&st.ID, &st.Name, &st.Present, &st.SeenPresent, &st.SourceHost); err != nil {
+		if err := rows.Scan(stackFields(&st)...); err != nil {
 			return nil, fmt.Errorf("listing stacks: %w", err)
 		}
 		out = append(out, st)
@@ -106,7 +154,7 @@ func (s *Store) StackSummaries(ctx context.Context) ([]StackSummary, error) {
 	}
 
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT s.id, s.name, s.present, s.seen_present, s.source_host, r.id IS NOT NULL, COALESCE(r.name, '')
+		`SELECT `+stackColumns+`, r.id IS NOT NULL, COALESCE(r.name, '')
 		 FROM stacks s
 		 LEFT JOIN repositories r ON r.id = s.repository_id
 		 ORDER BY s.name`)
@@ -117,7 +165,7 @@ func (s *Store) StackSummaries(ctx context.Context) ([]StackSummary, error) {
 	var out []StackSummary
 	for rows.Next() {
 		var ss StackSummary
-		if err := rows.Scan(&ss.ID, &ss.Name, &ss.Present, &ss.SeenPresent, &ss.SourceHost, &ss.HasRepository, &ss.RepositoryName); err != nil {
+		if err := rows.Scan(append(stackFields(&ss.Stack), &ss.HasRepository, &ss.RepositoryName)...); err != nil {
 			return nil, fmt.Errorf("listing stacks: %w", err)
 		}
 		ss.LastBackup = lastBackup[ss.ID]
@@ -132,8 +180,8 @@ func (s *Store) StackSummaries(ctx context.Context) ([]StackSummary, error) {
 func (s *Store) StackByName(ctx context.Context, name string) (Stack, error) {
 	var st Stack
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, name, present, seen_present, source_host FROM stacks WHERE name = ?`, name,
-	).Scan(&st.ID, &st.Name, &st.Present, &st.SeenPresent, &st.SourceHost)
+		`SELECT `+stackColumns+` FROM stacks s WHERE s.name = ?`, name,
+	).Scan(stackFields(&st)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Stack{}, fmt.Errorf("stack %q: %w", name, ErrNotFound)
 	}
@@ -186,9 +234,9 @@ func (s *Store) CreateImportedStack(ctx context.Context, name, sourceHost string
 var ErrStackBusy = errors.New("the stack has a directory or queued or running jobs")
 
 // ForgetStack resets the record of a stack whose directory is gone (issue
-// #38): its permissions, schedules, repository choice and source host go,
-// so a later "Import stack" of the name starts clean and reuses the
-// record. Job history and audit entries stay with it. It refuses with
+// #38): its permissions, schedules, repository choice, source host and
+// intent (issue #51) go, so a later "Import stack" of the name starts
+// clean and reuses the record. Job history and audit entries stay with it. It refuses with
 // ErrStackBusy while the stack is present or has a queued or running job;
 // the caller checks the disk as well.
 func (s *Store) ForgetStack(ctx context.Context, id int64) error {
@@ -212,7 +260,7 @@ func (s *Store) ForgetStack(ctx context.Context, id int64) error {
 		for _, q := range []string{
 			`DELETE FROM permissions WHERE stack_id = ?`,
 			`DELETE FROM schedules WHERE stack_id = ?`,
-			`UPDATE stacks SET repository_id = NULL, source_host = '' WHERE id = ?`,
+			`UPDATE stacks SET repository_id = NULL, source_host = '', backup_intent = 'required', run_intent = 'always', standby_note = '' WHERE id = ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, id); err != nil {
 				return err
@@ -265,6 +313,20 @@ func (s *Store) SetStackPresent(ctx context.Context, id int64, present bool) err
 // restores ("" = this host).
 func (s *Store) SetStackSourceHost(ctx context.Context, id int64, host string) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE stacks SET source_host = ? WHERE id = ?`, host, id)
+	if err != nil {
+		return fmt.Errorf("updating stack %d: %w", id, err)
+	}
+	return expectOneRow(res, fmt.Sprintf("stack %d", id))
+}
+
+// SetStackIntent sets the admin's intent for a stack (issue #51). The note
+// is only kept for a stack in standby. The caller validates the values.
+func (s *Store) SetStackIntent(ctx context.Context, id int64, backup BackupIntent, run RunIntent, note string) error {
+	if run != RunStandby {
+		note = ""
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE stacks SET backup_intent = ?, run_intent = ?, standby_note = ? WHERE id = ?`,
+		backup, run, note, id)
 	if err != nil {
 		return fmt.Errorf("updating stack %d: %w", id, err)
 	}

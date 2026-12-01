@@ -29,7 +29,10 @@ CREATE TABLE stacks (
   seen_present INTEGER NOT NULL DEFAULT 1,  -- migration 0017 (issue #27): the directory existed at some point; 0 only for an imported stack never restored here
   source_host TEXT NOT NULL DEFAULT '',     -- migration 0012: whose snapshots it lists/restores; '' = this host
   repository_id INTEGER REFERENCES repositories(id), -- migration 0018 (issue #39): NULL = no repository
-  notify_muted INTEGER NOT NULL DEFAULT 0   -- migration 0019 (issue #47): 1 = no event messages for the stack
+  notify_muted INTEGER NOT NULL DEFAULT 0,  -- migration 0019 (issue #47): 1 = no event messages for the stack
+  backup_intent TEXT NOT NULL DEFAULT 'required', -- migration 0022 (issue #51): 'required' | 'not_needed'
+  run_intent  TEXT NOT NULL DEFAULT 'always',     -- migration 0022: 'always' | 'on_demand' | 'standby'
+  standby_note TEXT NOT NULL DEFAULT ''           -- migration 0022: admin note, kept only while run_intent = 'standby'
 );
 
 CREATE TABLE repositories (                 -- global since migration 0018 (issue #39); stacks pick one
