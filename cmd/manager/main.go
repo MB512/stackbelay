@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 	_ "time/tzdata" // embeds the time zone database: TZ (schedules) works without /usr/share/zoneinfo
@@ -72,10 +73,12 @@ func run(ctx context.Context, getenv func(string) string, readFile func(string) 
 		log.Error("starting manager: initial admin", "error", err)
 		return 1
 	}
-	if err := syncStacks(ctx, cfg.StacksRoot, st, log); err != nil {
+	discovered, err := syncStacks(ctx, cfg.StacksRoot, st)
+	if err != nil {
 		log.Error("starting manager", "error", err)
 		return 1
 	}
+	log.Info("stacks discovered", "count", len(discovered), "stacks", discovered)
 
 	resticCLI := &restic.CLI{Logger: log}
 	snapCache := &snapshots.Cache{Store: st, Restic: resticCLI}
@@ -179,6 +182,7 @@ func run(ctx context.Context, getenv func(string) string, readFile func(string) 
 	}
 
 	go cleanupSessions(ctx, st, log)
+	go rediscoverStacks(ctx, cfg.StacksRoot, st, log, discovered)
 	if disp != nil {
 		go disp.Run(ctx)
 	}
@@ -287,21 +291,58 @@ func keySourceName(cfg config.Manager) string {
 	return cfg.SecretKeyPath()
 }
 
-// syncStacks mirrors the discovered stacks into the database.
-func syncStacks(ctx context.Context, root string, st *store.Store, log *slog.Logger) error {
+// syncStacks mirrors the discovered stacks into the database and returns
+// their names, sorted.
+func syncStacks(ctx context.Context, root string, st *store.Store) ([]string, error) {
 	found, err := stacks.Discover(root)
 	if err != nil {
-		return fmt.Errorf("discovering stacks: %w", err)
+		return nil, fmt.Errorf("discovering stacks: %w", err)
 	}
 	names := make([]string, 0, len(found))
 	for _, s := range found {
 		names = append(names, s.Name)
 	}
+	slices.Sort(names)
 	if err := st.SyncStacks(ctx, names); err != nil {
-		return err
+		return nil, err
 	}
-	log.Info("stacks discovered", "count", len(names), "stacks", names)
-	return nil
+	return names, nil
+}
+
+// rediscoverInterval is how often the manager repeats stack discovery.
+const rediscoverInterval = time.Minute
+
+// rediscoverStacks repeats discovery until ctx is done (issue #53), so
+// stack directories added or removed while the manager runs show up
+// without a restart. last is the result of the previous discovery.
+func rediscoverStacks(ctx context.Context, root string, st *store.Store, log *slog.Logger, last []string) {
+	ticker := time.NewTicker(rediscoverInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			last = rediscoverOnce(ctx, root, st, log, last)
+		}
+	}
+}
+
+// rediscoverOnce runs one discovery and logs what changed since last. A
+// failed scan changes nothing, so an unreadable STACKS_ROOT does not mark
+// every stack missing.
+func rediscoverOnce(ctx context.Context, root string, st *store.Store, log *slog.Logger, last []string) []string {
+	names, err := syncStacks(ctx, root, st)
+	if err != nil {
+		log.Warn("rediscovering stacks", "error", err)
+		return last
+	}
+	added := slices.DeleteFunc(slices.Clone(names), func(n string) bool { return slices.Contains(last, n) })
+	removed := slices.DeleteFunc(slices.Clone(last), func(n string) bool { return slices.Contains(names, n) })
+	if len(added) > 0 || len(removed) > 0 {
+		log.Info("stacks changed", "added", added, "removed", removed)
+	}
+	return names
 }
 
 // cleanupSessions deletes expired sessions once an hour until ctx is done.

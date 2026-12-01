@@ -8,6 +8,11 @@ All notable changes to StackBelay. The format is based on
 
 ### Fixed
 
+- **Stacks added or removed while the manager runs** (#53) are picked up
+  within a minute instead of at the next restart: a removed stack is
+  hidden like other vanished stacks and no longer listed as needing
+  attention.
+
 - **Repository locks of maintenance** (#46): backups, restores and
   updates no longer fail at once while the repository owner's `prune`,
   `forget` or `check` (e.g. BelayPoint) holds an exclusive lock. restic

@@ -62,7 +62,7 @@
 <p class="hint">{{.Hidden}} stack{{if ne .Hidden 1}}s{{end}} without directory {{if ne .Hidden 1}}are{{else}}is{{end}} hidden.</p>
 {{- else if $.User.IsAdmin}}
 <p class="hint">No stacks found. Stacks are the directories with a compose file under <code>STACKS_ROOT</code>;
-they are discovered when the manager starts.</p>
+they are discovered when the manager starts and again every minute.</p>
 {{- else}}
 <p class="hint">You have no access to any stack yet. Ask an administrator to grant you permissions.</p>
 {{- end}}

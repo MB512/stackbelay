@@ -118,7 +118,7 @@ The database file is created with mode 0600. `/healthz` checks the database.
 The image's `HEALTHCHECK` runs `manager healthcheck`, which calls it on the
 address from `STACKBELAY_LISTEN`, so compose files need no `healthcheck:`
 (one there still overrides it). Workers are started with `--no-healthcheck`. Stacks are discovered at
-startup and mirrored into the database.
+startup and again every minute (issue #53), and mirrored into the database.
 
 ### Secret key
 
@@ -1734,6 +1734,13 @@ main file (`stacks.MainFileNames()`). The directory name is the stack ID.
 Discovery is the source of stack names and paths; the
 only other source is an admin's "Import stack" from a repository's snapshot
 paths (see "Restore from another host").
+
+The manager discovers at startup and then once a minute (issue #53,
+`rediscoverStacks`): `store.SyncStacks` marks new directories present
+and removed ones not present (vanished, hidden in the stack list), and
+only changes are logged. A failed scan (e.g. `STACKS_ROOT` unreadable)
+changes nothing. The overview's attention block also leaves out a stack
+whose directory is gone before the next scan notices it.
 
 ## Interfaces (for testing)
 

@@ -52,7 +52,8 @@ type overviewStack struct {
 	perm store.Permission
 }
 
-// visibleStacks returns the present stacks the user may view.
+// visibleStacks returns the present stacks the user may view whose
+// directory exists.
 func (s *Server) visibleStacks(ctx context.Context) ([]overviewStack, error) {
 	a := authFrom(ctx)
 	sums, err := s.Store.StackSummaries(ctx)
@@ -68,7 +69,9 @@ func (s *Server) visibleStacks(ctx context.Context) ([]overviewStack, error) {
 	var out []overviewStack
 	for _, sum := range sums {
 		p := perms[sum.ID] // zero Permission (no grant) if missing, also for admins
-		if sum.Present && auth.Allowed(a.User, p, auth.ActionView) {
+		// A directory removed since the last discovery (issue #53) is
+		// left out at once, like one discovery already marked missing.
+		if _, found := s.stackDir(sum.Stack); sum.Present && found && auth.Allowed(a.User, p, auth.ActionView) {
 			out = append(out, overviewStack{sum: sum, perm: p})
 		}
 	}

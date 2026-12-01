@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -107,5 +109,19 @@ func TestRecordUpdateCheck(t *testing.T) {
 	}
 	if res := e.server.updateResults.get(db.ID); res == nil || !strings.Contains(res.Error, "registry down") {
 		t.Errorf("failed check: %+v", res)
+	}
+}
+
+func TestOverviewSkipsRemovedDirectory(t *testing.T) {
+	e, _, _ := setupJobsEnv(t)
+	e.setupStatus()
+	// db's directory is removed while the manager runs: the database still
+	// says present until the next discovery (issue #53).
+	if err := os.RemoveAll(filepath.Join(e.server.StacksRoot, "db")); err != nil {
+		t.Fatal(err)
+	}
+	r := e.get("/overview/attention")
+	if strings.Contains(r.body, "db") || !strings.Contains(r.body, "1 item needs attention:") {
+		t.Errorf("attention:\n%s", r.body)
 	}
 }
