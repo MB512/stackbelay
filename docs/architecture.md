@@ -951,11 +951,12 @@ with a light and a dark set; the job log is a dark panel in both modes.
 | `GET /stacks/{name}/shell/ws` | admin, opt-in | WebSocket of a shell session, see "Container shell" |
 | `GET /stacks/{name}/compose` | admin | "Compose" tab: editor for the main compose file |
 | `POST /stacks/{name}/compose` | admin | validate and queue a compose-apply job, see "Compose editor" |
-| `GET /stacks/{name}/settings` | admin | "Settings" tab: choice of repository, schedules with next run, enable/disable, per-user permissions |
+| `GET /stacks/{name}/settings` | admin | "Settings" tab: choice of repository, notification mute, intent, schedules with next run, enable/disable, per-user permissions |
 | `POST /stacks/{name}/repository` | admin | choose the stack's repository (`repository`: id, or empty for none), then refresh the snapshot cache as an access check |
 | `POST /stacks/{name}/permissions` | admin | set one user's backup/restore right (HTMX: returns the table row) |
 | `POST /stacks/{name}/source-host` | admin | set the host whose snapshots the stack lists and restores, see "Restore from another host" |
-| `POST /stacks/{name}/forget` | admin | reset the record of a stack whose directory is gone (permissions, schedules, repository choice, source host), see "Restore from another host" |
+| `POST /stacks/{name}/intent` | admin | set the stack's backup and run intent and the standby note, see "Stack intent" |
+| `POST /stacks/{name}/forget` | admin | reset the record of a stack whose directory is gone (permissions, schedules, repository choice, source host, intent), see "Restore from another host" |
 | `POST /stacks/{name}/schedules/enabled` | admin | enable/disable all schedules of the stack |
 | `POST /stacks/{name}/schedules` | admin | add a schedule (cron expression, job type); at most 20 per stack |
 | `POST /stacks/{name}/schedules/{id}/enabled` | admin | enable/disable one schedule |
@@ -1028,10 +1029,13 @@ tooltip; job states are dots with a symbol, not color alone (✓ succeeded,
 ✗ failed, pulsing ● running, … queued, ○ cancelled; tooltip and
 `aria-label` carry the text). Columns, in two groups:
 
-- **Stack** and **State** (see below).
+- **Stack** and **State** (see below). The Stack cell carries the badge
+  `on demand` or `standby` (with the standby note below it) of the stack's
+  intent.
 - **Backup**: *Scheduling* (next run of the stack's enabled backup
   schedules, cron expression in the tooltip; `–` without schedule, `off`
-  when all are disabled), *Repository* (its name or `–`), *Last* (the newest
+  when all are disabled), *Repository* (its name, `not needed` for a stack
+  whose backup is not needed, see "Stack intent", or `–`), *Last* (the newest
   consistent snapshot, with a link to the job that made it: a final
   snapshot of a backup, an update or a compose change, taken with the
   stack stopped; jobs that failed count only if they were rolled back to
@@ -1501,15 +1505,24 @@ is not running. A failed send is retried with the same backoff as events.
 Content (`notify.BuildSummary`, `FormatSummary`), with the rules of the
 event messages (short host, no links, no user names, no image tags):
 
-1. Status line: "All N stacks OK" or "N items need attention".
+1. Status line: "All N stacks OK" or "N items need attention". Stacks
+   in standby are not counted; they follow in one line ("💤 In standby:
+   ..."), which is not attention.
 2. **Attention**, the state at send time, for each present stack that is
-   not muted: an incomplete restore; no repository; the newest backup
-   failed (with the age of the last consistent one); no enabled backup
-   schedule; never backed up, or the last consistent backup is older
-   than `stale_days` (default 2; one global threshold); degraded, or
-   stopped unless its newest stop/start job stopped it
+   not muted and not in standby: an incomplete restore; no repository;
+   the newest backup failed (with the age of the last consistent one);
+   no enabled backup schedule; never backed up, or the last consistent
+   backup is older than `stale_days` (default 2; one global threshold);
+   degraded, or stopped unless its newest stop/start job stopped it
    (`store.StoppedOnPurpose`); stacks with a running job are not
-   inspected. Then the stacks with newer images ("updates available"):
+   inspected. The stack's intent (see "Stack intent") drops what is
+   intended: with backup *not needed* only a failed backup is left;
+   an *on demand* stack is never "stopped" and needs no schedule or
+   recent backup, it is reported as "changed since last backup" when the
+   stack monitor saw it run after its last consistent backup (it runs
+   now, or `stack_health` says it stopped after that backup; a backup of
+   a stopped stack leaves it stopped, so "use, stop, back up" clears
+   it). Then the stacks with newer images ("updates available"):
    the summary runs the read-only update check (`docker.CLI.CheckUpdates`)
    of every running stack. Stack states come from
    `docker.Overview.Condition`, like the stack list.
@@ -1576,6 +1589,33 @@ If no stack can be read in a poll (at least two stacks), Docker itself is
 taken to be down: the stacks keep their state, and after 3 such polls one
 host event ("cannot read stack states") goes out, and one when Docker
 answers again. This host state lives in memory only.
+
+### Stack intent
+
+Some states are intended: a test stack needs no backup, a stack that is
+only started when needed is stopped most of the time, a stack restored
+from another host waits stopped for the final switch. Admins record
+this per stack on the Settings tab (issue #51; `stacks.backup_intent`,
+`run_intent`, `standby_note`; audited as `stack.intent`):
+
+- **Backup**: *required* (default) or *not needed*: no repository,
+  schedule or recent backup expected. A failed backup is still reported.
+- **Runs**: *always* (default); *on demand*: stopped is normal, and
+  instead of a schedule the summary expects a backup after each run;
+  *standby*: here, but not live yet. Nothing about a standby stack is
+  reported (state, backups, updates; the summary does not inspect it),
+  but the summary lists it, so it is not forgotten. The standby note
+  (one line, at most 200 characters, display only) is shown on the stack
+  list and dropped when the stack leaves standby.
+
+The stack monitor keeps tracking every stack, but sends no event for a
+stack in standby and no `stack.stopped` for an on-demand stack; an alert
+that is dropped is not marked as sent, so no recovery follows. Job
+events are not affected: a failed job is notified unless the stack is
+muted. Muting is the blunt tool (nothing at all); the intent only leaves
+out what is intended. A temporarily disabled schedule is deliberately
+not an intent: "no backup schedule" stays as the reminder to enable it
+again.
 
 ### Admin mute
 

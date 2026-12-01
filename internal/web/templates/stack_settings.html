@@ -54,8 +54,44 @@
     <button type="submit" class="secondary">Mute notifications</button>
     {{- end}}
   </form>
-  <p class="hint">A muted stack sends no notifications, e.g. a test stack. The other settings are on the
+  <p class="hint">A muted stack sends no notifications at all, not even failures. To only leave out what is intended
+    (no backups, stopped on purpose), use Intent below. The other settings are on the
     <a href="/admin/notifications">Notifications</a> page.</p>
+</section>
+
+<section>
+  <h2>Intent</h2>
+  {{- with .Stack}}
+  <form method="post" action="/stacks/{{.Name}}/intent" class="card wide" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <fieldset>
+      <legend>Backup</legend>
+      <label class="check"><input type="radio" name="backup" value="required"{{if not .BackupNotNeeded}} checked{{end}}>
+        Required</label>
+      <label class="check"><input type="radio" name="backup" value="not_needed"{{if .BackupNotNeeded}} checked{{end}}>
+        Not needed (e.g. a test stack)</label>
+    </fieldset>
+    <fieldset>
+      <legend>Runs</legend>
+      <label class="check"><input type="radio" name="run" value="always"{{if and (not .OnDemand) (not .Standby)}} checked{{end}}>
+        Always</label>
+      <label class="check"><input type="radio" name="run" value="on_demand"{{if .OnDemand}} checked{{end}}>
+        On demand: started when needed, stopped is normal</label>
+      <label class="check"><input type="radio" name="run" value="standby"{{if .Standby}} checked{{end}}>
+        Standby: here, but not live yet (e.g. moved from another host, waiting for the switch)</label>
+    </fieldset>
+    <label>Standby note
+      <input name="standby_note" maxlength="200" value="{{.StandbyNote}}" placeholder="waiting for DNS switch">
+    </label>
+    <p class="hint">The "needs attention" list of the summary and the stack monitor leave out what is intended.
+      <strong>Not needed</strong>: no repository, schedule or recent backup expected; a failed backup is still reported.
+      <strong>On demand</strong>: "stopped" is not reported and no schedule is expected; instead the stack is reported
+      when it ran since its last backup. <strong>Standby</strong>: nothing about the stack is reported; the summary
+      lists it as in standby, and the note is shown on the stack list. Failed jobs are still notified unless the stack
+      is muted.</p>
+    <div><button type="submit">Save</button></div>
+  </form>
+  {{- end}}
 </section>
 
 <section>

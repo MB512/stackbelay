@@ -248,6 +248,7 @@ func (s *Server) Handler() (http.Handler, error) {
 				r.Post("/admin/notifications", s.saveNotifications)
 				r.Post("/admin/notifications/test", s.testNotification)
 				r.Post("/stacks/{name}/notify-muted", s.setStackNotifyMuted)
+				r.Post("/stacks/{name}/intent", s.setStackIntent)
 				r.Post("/account/notify-mute", s.setAdminMute)
 				r.Get("/admin/host", s.adminHost)
 				r.Post("/admin/host/cleanup", s.startCleanup)

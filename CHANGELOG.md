@@ -17,6 +17,14 @@ All notable changes to StackBelay. The format is based on
 
 ### Added
 
+- **Stack intent** (#51): on a stack's Settings tab admins record that a
+  stack needs no backup, runs only on demand, or is in standby (e.g.
+  restored from another host and waiting for the switch). The summary's
+  "needs attention" list and the stack monitor then leave out what is
+  intended; an on-demand stack is reported when it ran since its last
+  backup, standby stacks are listed in one line of the summary. The
+  stack list shows the intent.
+
 - **Notifications** through ntfy (#47): a message per failed backup,
   update, compose change, restore, stack operation or host cleanup, per
   rollback, and an urgent one when a failed job left services down that
