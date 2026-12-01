@@ -39,8 +39,11 @@ already trust until it has proven itself on your hosts.
   is unreachable, its updates fail without changing anything (#43).
 - **Schedules** (cron expressions) per stack for backups and updates, plus
   manual runs. Jobs are queued; one job per stack at a time.
-- **Stack list** with the state of every stack (started, stopped,
-  degraded, …), its schedules, last backup and last update.
+- **Overview**: what needs attention now (the summary's rules: failed or
+  stale backups, missing repository or schedule, degraded or stopped
+  stacks, available updates, each linked to where it is fixed), then
+  every stack with its state (started, stopped, degraded, …), schedules,
+  last backup and last update.
 - **Status page** per stack: containers with state, health and update
   check, recent jobs; **up, start, restart, stop and down** (without
   backup).

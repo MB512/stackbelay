@@ -926,8 +926,10 @@ with a light and a dark set; the job log is a dark panel in both modes.
 
 | Route | Who | |
 |---|---|---|
-| `GET /stacks/{name}/state` | view right | State cell of the stack list (HTMX fragment), see "Stack list" |
-| `GET /` | logged in | stack list: the stacks the user may view (admins: all), see "Stack list" |
+| `GET /stacks/{name}/state` | view right | State cell of the stack list (HTMX fragment), see "Overview" |
+| `GET /` | logged in | overview: "needs attention" block and the stack list of the stacks the user may view (admins: all), see "Overview" |
+| `GET /overview/attention` | logged in | "needs attention" block of the overview (HTMX fragment), see "Overview" |
+| `POST /overview/check-updates` | logged in | "Check now": update check of every running stack the user may update, see "Overview" |
 | `GET /stacks/{name}` | view right | "Status" tab, the home of a stack: containers with state and image, recent jobs, "Back up now" (backup right), see "Status tab" |
 | `GET /stacks/{name}/status/live` | view right | the self-refreshing part of the Status tab (HTMX fragment, polled every 10 s) |
 | `GET /stacks/{name}/backups` | view right | "Backups" tab: repository name and location, cached snapshots (same for every user) |
@@ -1020,9 +1022,37 @@ exists, so nothing is overwritten. This works with an append-only
 rest-server and makes it easy to start a fresh repository e.g. per year,
 keeping repositories and their indexes small.
 
-### Stack list
+### Overview
 
-The start page (`GET /`, decided in issues #23 and #37) lists the stacks
+The start page (`GET /`, menu entry "Overview", issue #52) shows what
+needs attention, then the stack list.
+
+**Needs attention.** The summary's attention rules
+(`notify.BuildAttention`, see "Summary"; the same `notify.StackRecords`
+and the stack's intent) applied now to the present stacks the user may
+view: a status line ("All N stacks OK" / "N items need attention"), the
+items, and the stacks in standby with their notes. The block loads
+lazily (`GET /overview/attention`, again on "Refresh"), because it reads
+every stack's state; it uses the 5 s state cache of the State cells and
+loads the states in parallel (bounded by the cache). Each item links to
+where it is fixed: no repository or no backup schedule to the Settings
+tab (admins; other users get the Status tab), a failed backup to its
+job, never/too old/changed since the last backup to the Backups tab,
+the rest (incomplete restore, degraded, stopped) to the Status tab;
+"updates available" links each stack's update page (with the update
+right, otherwise the Status tab).
+
+Updates come from the newest look for new images per stack, as in the
+*Last check* column: a registry check (manual, "Check now" or the
+summary's: the Summarizer hands its checks to the web server,
+`notify.UpdateRecorder`; in memory, lost on a restart) or a newer update
+job. The block shows the oldest registry check of the listed stacks.
+**Check now** (`POST /overview/check-updates`, CSRF token, audited as
+`updates.check`) runs the check of every running stack the user may
+update, one after the other within the usual limits of update checks
+(muted and standby stacks are skipped), then answers the block again.
+
+**Stack list** (decided in issues #23 and #37): it lists the stacks
 the user may view. Times are relative ("45 s", "12 min", "4 h", "25 d",
 "1 y", `formatAge`; "in 5 h" for the future) with the full timestamp in the
 tooltip; job states are dots with a symbol, not color alone (✓ succeeded,
@@ -1524,8 +1554,10 @@ event messages (short host, no links, no user names, no image tags):
    a stopped stack leaves it stopped, so "use, stop, back up" clears
    it). Then the stacks with newer images ("updates available"):
    the summary runs the read-only update check (`docker.CLI.CheckUpdates`)
-   of every running stack. Stack states come from
-   `docker.Overview.Condition`, like the stack list.
+   of every running stack and hands the results to the web server
+   (`Summarizer.Updates`, issue #52). Stack states come from
+   `docker.Overview.Condition`, like the stack list. The overview page
+   applies the same rules (`notify.BuildAttention`), see "Overview".
 3. **Backups**: backup jobs succeeded / failed / cancelled. Snapshots of
    updates and compose changes do not count here.
 4. **Downtime**: caused by backups, updates and compose changes (not by
@@ -1554,7 +1586,7 @@ of every present stack once a minute: `stacks.Discover` once per poll
 (a stack whose directory is gone is "missing"), then
 `docker.CLI.StackOverview` per stack (read-only `compose config` and
 `compose ps`; no `docker events`) and `Overview.Condition`. It polls on
-its own, without the stack list's 5 s cache. Stacks with a running job
+its own, without the overview's 5 s cache. Stacks with a running job
 are skipped: their state is the job's business.
 
 It reports transitions, not states. Its view of each stack is in

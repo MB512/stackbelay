@@ -82,7 +82,7 @@ func TestStateCache(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 5 {
 		wg.Go(func() {
-			if got := c.get(ctx, "/s/web", clock, load); got != stateStarted {
+			if got := c.get(ctx, "/s/web", clock, load); got.Label != stateStarted.Label {
 				t.Errorf("got %+v", got)
 			}
 		})
@@ -116,7 +116,7 @@ func TestStateCache(t *testing.T) {
 		t.Fatalf("cancelled: %+v", got)
 	}
 	close(blocked)
-	if got := c.get(ctx, "/s/db", clock, load); got != stateStopped {
+	if got := c.get(ctx, "/s/db", clock, load); got.Label != stateStopped.Label {
 		t.Fatalf("after the cancelled request: %+v", got)
 	}
 }
@@ -130,7 +130,7 @@ func TestStackStateCell(t *testing.T) {
 
 	// The list loads the cell lazily and has the refresh button.
 	r := e.get("/")
-	for _, want := range []string{`hx-get="/stacks/web/state" hx-trigger="load"`, `hx-select="#stack-rows" hx-target="#stack-rows"`} {
+	for _, want := range []string{`hx-get="/stacks/web/state" hx-trigger="load"`, `hx-select="#overview" hx-target="#overview"`, `hx-get="/overview/attention" hx-trigger="load"`} {
 		if !strings.Contains(r.body, want) {
 			t.Errorf("stack list lacks %s:\n%s", want, r.body)
 		}

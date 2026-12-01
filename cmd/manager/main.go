@@ -194,6 +194,8 @@ func run(ctx context.Context, getenv func(string) string, readFile func(string) 
 	// The periodic summary (issue #48): read-only "docker compose ps" and
 	// update checks ("docker buildx imagetools inspect") when it is due.
 	summarizer := &notify.Summarizer{Store: st, Sender: ntfy, Docker: &docker.CLI{}, StacksRoot: cfg.StacksRoot,
+		// Its update checks are shown on the overview page (issue #52).
+		Updates:  srv,
 		Hostname: cfg.Hostname, Logger: log, Location: cfg.TimeZone}
 	go summarizer.Run(ctx)
 	// The stack monitor (issue #49): read-only "docker compose ps" of

@@ -1,8 +1,13 @@
 {{define "content"}}
-<h1>Stacks</h1>
+<h1>Overview</h1>
 {{- with .Data}}
-<p class="actions-row"><button type="button" hx-get="/{{if .ShowAll}}?all=1{{end}}" hx-select="#stack-rows" hx-target="#stack-rows" hx-swap="outerHTML"
-  title="Reload the states and times">Refresh</button>
+<div id="overview">
+{{- /* Loaded after the page (issue #52): collecting reads every stack's state. */}}
+<section id="attention" class="attention" hx-get="/overview/attention" hx-trigger="load" hx-swap="outerHTML">
+  <p class="muted">Looking for what needs attention…</p>
+</section>
+<p class="actions-row"><button type="button" hx-get="/{{if .ShowAll}}?all=1{{end}}" hx-select="#overview" hx-target="#overview" hx-swap="outerHTML"
+  title="Reload what needs attention, the states and times">Refresh</button>
   {{- if .ShowAll}} <a href="/">Hide stacks without directory</a>
   {{- else if .Hidden}} <a href="/?all=1">Show stacks without directory ({{.Hidden}})</a>{{end}}</p>
 {{- if .Rows}}
@@ -61,7 +66,43 @@ they are discovered when the manager starts.</p>
 {{- else}}
 <p class="hint">You have no access to any stack yet. Ask an administrator to grant you permissions.</p>
 {{- end}}
+</div>
 {{- end}}
+{{end}}
+
+{{- /* The "needs attention" block of the overview (issue #52), the
+       summary's rules for the stacks the user may view. Data is an
+       attentionView. */}}
+{{define "attention"}}
+<section id="attention" class="attention{{if .Count}} warn{{else}} ok{{end}}">
+  <p class="status">{{if not .Count}}All {{.Stacks}} stack{{if ne .Stacks 1}}s{{end}} OK.
+    {{- else if eq .Count 1}}1 item needs attention:{{else}}{{.Count}} items need attention:{{end}}</p>
+  {{- if .Count}}
+  <ul>
+    {{- range .Items}}
+    <li><a href="{{.URL}}">{{.Stack}}</a>: {{.Text}}</li>
+    {{- end}}
+    {{- with .Updates}}
+    <li>updates available: {{range $i, $u := .}}{{if $i}}, {{end}}<a href="{{$u.URL}}">{{$u.Stack}}</a>{{end}}</li>
+    {{- end}}
+  </ul>
+  {{- end}}
+  {{- with .Standby}}
+  <p class="hint">In standby: {{range $i, $s := .}}{{if $i}}, {{end}}<a href="{{$s.URL}}">{{$s.Stack}}</a>{{with $s.Note}} ({{.}}){{end}}{{end}}</p>
+  {{- end}}
+  <div class="actions-row">
+    <span class="hint">Updates: {{if .CheckedAt.IsZero}}no registry check since the manager started
+      {{- else}}checked <span title="Oldest registry check of the listed stacks: {{when .CheckedAt}}">{{ago .CheckedAt}} ago</span>{{end}}.</span>
+    {{- if .CanCheck}}
+    <form method="post" action="/overview/check-updates" class="inline"
+          hx-post="/overview/check-updates" hx-target="#attention" hx-swap="outerHTML">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button type="submit" class="secondary" title="Ask the registries for newer images of every running stack you may update">Check now</button>
+    </form>
+    {{- end}}
+    {{- with .Message}}<span class="info">{{.}}</span>{{end}}
+  </div>
+</section>
 {{end}}
 
 {{- /* State column of the stack list. Dot is a stackState. */}}

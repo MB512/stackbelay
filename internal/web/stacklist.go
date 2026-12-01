@@ -88,6 +88,14 @@ func (c lastCheck) UpdateAvailable() bool {
 	return c.Registry != nil && c.Registry.Error == "" && (c.Registry.NewImages > 0 || len(c.Registry.Pinned) > 0)
 }
 
+// lastCheckOf returns the newest look for new images of a stack.
+func (s *Server) lastCheckOf(sum store.StackSummary) lastCheck {
+	if res := s.updateResults.get(sum.ID); res != nil && res.At.After(sum.LastUpdate.Time) {
+		return lastCheck{Time: res.At, Registry: res}
+	}
+	return lastCheck{Time: sum.LastUpdate.Time, Job: sum.LastUpdate}
+}
+
 // stackRows builds the rows of sums.
 func (s *Server) stackRows(sums []store.StackSummary, schedules []store.Schedule) []stackRow {
 	now := s.now().In(s.loc()) // cron expressions run in the manager's time zone
@@ -117,10 +125,7 @@ func (s *Server) stackRows(sums []store.StackSummary, schedules []store.Schedule
 			BackupSchedule: infos[key{sum.ID, jobs.TypeBackup}],
 			UpdateSchedule: infos[key{sum.ID, jobs.TypeUpdate}],
 			Backup:         newBackupCell(sum.LastBackup, sum.LastFinal),
-			Check:          lastCheck{Time: sum.LastUpdate.Time, Job: sum.LastUpdate},
-		}
-		if res := s.updateResults.get(sum.ID); res != nil && res.At.After(row.Check.Time) {
-			row.Check = lastCheck{Time: res.At, Registry: res}
+			Check:          s.lastCheckOf(sum),
 		}
 		rows = append(rows, row)
 	}

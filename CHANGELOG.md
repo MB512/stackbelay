@@ -17,6 +17,12 @@ All notable changes to StackBelay. The format is based on
 
 ### Added
 
+- **Overview** (#52): the start page is now called Overview and shows
+  what needs attention at the top, with the summary's rules, only for
+  the stacks the user may view, each item linked to where it is fixed.
+  "Check now" checks every running stack the user may update for new
+  images; the summary's update checks show up there too.
+
 - **Stack intent** (#51): on a stack's Settings tab admins record that a
   stack needs no backup, runs only on demand, or is in standby (e.g.
   restored from another host and waiting for the switch). The summary's

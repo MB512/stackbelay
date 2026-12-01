@@ -191,6 +191,8 @@ func (s *Server) Handler() (http.Handler, error) {
 			r.Get("/stacks/{name}", s.stackStatus)
 			r.Get("/stacks/{name}/status/live", s.stackStatusLive)
 			r.Get("/stacks/{name}/state", s.stackStateCell)
+			r.Get("/overview/attention", s.overviewAttention)
+			r.Post("/overview/check-updates", s.overviewCheckUpdates)
 			r.Get("/stacks/{name}/backups", s.stackBackups)
 			r.Post("/stacks/{name}/snapshots/refresh", s.refreshStackSnapshots)
 			r.Post("/stacks/{name}/size", s.calculateStackSize)

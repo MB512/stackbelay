@@ -227,3 +227,13 @@ table.env { width: 100%; }
 table.env select, table.env input { width: 100%; box-sizing: border-box; }
 table.env td:last-child, table.env th:last-child { width: 2.5rem; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* "Needs attention" block of the overview (issue #52). */
+.attention { margin-bottom: 1.2rem; padding: .8rem 1rem; background: var(--card); border: 1px solid var(--border);
+  border-left-width: 4px; border-radius: 8px; }
+.attention.ok { border-left-color: var(--ok-fg); }
+.attention.warn { border-left-color: var(--warn); }
+.attention .status { margin: 0; font-weight: 600; }
+.attention ul { margin: .5rem 0; padding-left: 1.3rem; }
+.attention .actions-row { margin: .5rem 0 0; align-items: center; }
+.attention p.hint { margin: .4rem 0 0; }

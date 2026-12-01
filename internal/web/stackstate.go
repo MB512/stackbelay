@@ -30,14 +30,19 @@ type stackState struct {
 	Class  string // badge class: "ok", "warn", "err", "run" or ""
 	Detail string // tooltip
 	JobID  string // busy: the running job
+	// Cond and Problems are the docker condition behind the badge; Cond
+	// is "" if the state is not from docker (missing, busy, unknown).
+	Cond     docker.Condition
+	Problems []string
 }
 
 // Badge labels of the State column.
 var (
-	stateStarted    = stackState{Label: "started", Class: "ok"}
-	stateStopped    = stackState{Label: "stopped"}
-	stateNotCreated = stackState{Label: "not created", Detail: "The stack has no containers; create them once with docker compose up."}
-	stateMissing    = stackState{Label: "missing", Class: "warn", Detail: "The stack directory is missing."}
+	stateStarted    = stackState{Label: "started", Class: "ok", Cond: docker.ConditionStarted}
+	stateStopped    = stackState{Label: "stopped", Cond: docker.ConditionStopped}
+	stateNotCreated = stackState{Label: "not created", Cond: docker.ConditionNotCreated,
+		Detail: "The stack has no containers; create them once with docker compose up."}
+	stateMissing = stackState{Label: "missing", Class: "warn", Detail: "The stack directory is missing."}
 )
 
 // classifyStack turns the condition of a stack (docker.Overview.Condition)
@@ -49,7 +54,8 @@ func classifyStack(ov docker.Overview) stackState {
 	case docker.ConditionStopped:
 		return stateStopped
 	case docker.ConditionDegraded:
-		return stackState{Label: "degraded", Class: "warn", Detail: strings.Join(problems, "; ")}
+		return stackState{Label: "degraded", Class: "warn", Detail: strings.Join(problems, "; "),
+			Cond: docker.ConditionDegraded, Problems: problems}
 	default:
 		return stateStarted
 	}

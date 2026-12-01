@@ -50,7 +50,7 @@ func (s *Server) stackList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page.Rows = s.stackRows(visible, schedules)
-	s.render(w, r, http.StatusOK, "stacks.html", pageData{Title: "Stacks", Data: page})
+	s.render(w, r, http.StatusOK, "stacks.html", pageData{Title: "Overview", Data: page})
 }
 
 // stackTab is one tab in the header of the stack pages.
