@@ -102,87 +102,12 @@ var settingsGroups = map[string]string{
 // BuildSummary computes the summary of a period.
 func BuildSummary(in SummaryInput) Summary {
 	s := Summary{From: in.From, To: in.To, SettingsChanges: map[string]int{}}
-	s.Attention = attention(in, &s)
+	att := BuildAttention(in.Stacks, in.To, in.StaleAfter)
+	s.Stacks, s.Attention, s.Standby = att.Stacks, att.Lines(), att.Standby
 	countJobs(in.Jobs, &s)
 	countAudit(in.Audit, &s)
 	s.Added = addedPerRepo(in.Added)
 	return s
-}
-
-// attention lists what needs attention now, per stack: an incomplete
-// restore, a failed or stale backup, a missing repository or schedule, a
-// degraded or unexpectedly stopped stack; then the stacks with updates.
-// Muted stacks are left out, stacks in standby are only listed in
-// s.Standby. The admin's intent (issue #51) drops what is intended.
-func attention(in SummaryInput, s *Summary) []string {
-	var lines, updates []string
-	for _, st := range in.Stacks {
-		if st.Muted {
-			continue
-		}
-		if st.Run == store.RunStandby {
-			s.Standby = append(s.Standby, st.Name)
-			continue
-		}
-		s.Stacks++
-		add := func(format string, args ...any) {
-			lines = append(lines, st.Name+": "+fmt.Sprintf(format, args...))
-		}
-		if st.RestoreIncomplete {
-			add("restore incomplete")
-		}
-		if msg := backupAttention(st, in); msg != "" {
-			add("%s", msg)
-		}
-		if !st.Busy {
-			switch {
-			case st.Condition == docker.ConditionDegraded:
-				add("degraded (%s)", strings.Join(st.Problems, "; "))
-			case st.Condition == docker.ConditionStopped && !st.StoppedOnPurpose && st.Run != store.RunOnDemand:
-				add("stopped")
-			}
-		}
-		if st.UpdatesAvailable > 0 {
-			updates = append(updates, st.Name)
-		}
-	}
-	if len(updates) > 0 {
-		lines = append(lines, "updates available: "+strings.Join(updates, ", "))
-	}
-	return lines
-}
-
-// backupAttention is the backup problem of a stack, "" if none. A stack
-// that needs no backup only reports a failed backup (someone ran one); an
-// on-demand stack needs no schedule, only a backup after each run.
-func backupAttention(st StackFacts, in SummaryInput) string {
-	failed := st.LastBackup.State == jobs.StateFailed
-	switch {
-	case st.Backup == store.BackupNotNeeded:
-		if failed && st.HasRepository {
-			return "last backup failed, " + lastGood(st.LastGood, in.To)
-		}
-		return ""
-	case !st.HasRepository:
-		return "no repository"
-	case failed:
-		return "last backup failed, " + lastGood(st.LastGood, in.To)
-	case st.Run == store.RunOnDemand:
-		switch {
-		case st.LastGood.IsZero():
-			return "never backed up"
-		case st.RanSinceBackup:
-			return "changed since last backup"
-		}
-		return ""
-	case !st.HasBackupSchedule:
-		return "no backup schedule"
-	case st.LastGood.IsZero():
-		return "never backed up"
-	case in.To.Sub(st.LastGood) > in.StaleAfter:
-		return "no backup for " + formatAge(in.To.Sub(st.LastGood))
-	}
-	return ""
 }
 
 func lastGood(t, now time.Time) string {

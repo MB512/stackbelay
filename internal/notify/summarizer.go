@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/MB512/stackbelay/internal/docker"
-	"github.com/MB512/stackbelay/internal/jobs"
 	"github.com/MB512/stackbelay/internal/scheduler"
 	"github.com/MB512/stackbelay/internal/stacks"
 	"github.com/MB512/stackbelay/internal/store"
@@ -14,15 +13,11 @@ import (
 
 // SummaryStore is what the summary needs from the database (*store.Store).
 type SummaryStore interface {
+	RecordsStore
 	NotifySettings(ctx context.Context) (store.NotifySettings, error)
 	SummarySentAt(ctx context.Context) (time.Time, error)
 	SetSummarySentAt(ctx context.Context, at time.Time) error
 	StackSummaries(ctx context.Context) ([]store.StackSummary, error)
-	MutedStacks(ctx context.Context) (map[int64]bool, error)
-	StacksWithBackupSchedule(ctx context.Context) (map[int64]bool, error)
-	StoppedOnPurpose(ctx context.Context) (map[int64]bool, error)
-	StackHealths(ctx context.Context) (map[int64]store.StackHealth, error)
-	JobsInState(ctx context.Context, state jobs.State) ([]store.Job, error)
 	JobsFinishedBetween(ctx context.Context, from, to time.Time) ([]store.Job, error)
 	AuditBetween(ctx context.Context, from, to time.Time) ([]store.AuditEntry, error)
 	DataAddedBetween(ctx context.Context, from, to time.Time, host string) ([]store.AddedData, error)
@@ -33,6 +28,13 @@ type SummaryStore interface {
 type StackInspector interface {
 	StackOverview(ctx context.Context, dir string) (docker.Overview, error)
 	CheckUpdates(ctx context.Context, dir string) ([]docker.ImageCheck, error)
+}
+
+// UpdateRecorder keeps the result of an update check, so the overview page
+// shows the summary's checks too (issue #52; *web.Server). err is set if
+// the check failed.
+type UpdateRecorder interface {
+	RecordUpdateCheck(stackID int64, at time.Time, checks []docker.ImageCheck, err error)
 }
 
 // summaryCheckInterval is how often the Summarizer looks whether a summary
@@ -47,7 +49,9 @@ type Summarizer struct {
 	Sender Sender
 	// Docker reads stack states and checks for updates; nil leaves both
 	// out of the summary.
-	Docker     StackInspector
+	Docker StackInspector
+	// Updates gets every update check; nil: nobody.
+	Updates    UpdateRecorder
 	StacksRoot string
 	// Hostname is STACKBELAY_HOSTNAME (restic --host of this host's
 	// snapshots); messages show it shortened.
@@ -162,64 +166,26 @@ func (s *Summarizer) Collect(ctx context.Context, from, to time.Time, settings s
 	if err != nil {
 		return in, err
 	}
-	muted, err := s.Store.MutedStacks(ctx)
+	records, err := LoadStackRecords(ctx, s.Store)
 	if err != nil {
 		return in, err
-	}
-	scheduled, err := s.Store.StacksWithBackupSchedule(ctx)
-	if err != nil {
-		return in, err
-	}
-	onPurpose, err := s.Store.StoppedOnPurpose(ctx)
-	if err != nil {
-		return in, err
-	}
-	healths, err := s.Store.StackHealths(ctx)
-	if err != nil {
-		return in, err
-	}
-	running, err := s.Store.JobsInState(ctx, jobs.StateRunning)
-	if err != nil {
-		return in, err
-	}
-	busy := map[int64]bool{}
-	for _, j := range running {
-		busy[j.StackID] = true
 	}
 	for _, sum := range sums {
 		if !sum.Present {
 			continue // vanished, or imported and not restored yet
 		}
-		f := StackFacts{Name: sum.Name, Muted: muted[sum.ID], HasRepository: sum.HasRepository,
-			HasBackupSchedule: scheduled[sum.ID], LastBackup: sum.LastBackup, LastGood: sum.LastFinal.Time,
-			Busy: busy[sum.ID], StoppedOnPurpose: onPurpose[sum.ID], Backup: sum.Backup, Run: sum.Run}
-		if h, ok := healths[sum.ID]; ok {
-			f.RanSinceBackup = ranSince(h, f.LastGood)
-		}
+		f := records.Facts(sum)
 		if !f.Muted && f.Run != store.RunStandby {
-			s.inspect(ctx, sum.Name, &f)
+			s.inspect(ctx, sum.ID, sum.Name, &f)
 		}
 		in.Stacks = append(in.Stacks, f)
 	}
 	return in, nil
 }
 
-// ranSince reports whether the stack monitor saw the stack run after t:
-// it runs now, or it stopped after t. A backup of a stopped stack leaves
-// it stopped, so "use, stop, back up" does not count as a run.
-func ranSince(h store.StackHealth, t time.Time) bool {
-	switch h.State {
-	case stateStarted, stateDegraded:
-		return true
-	case stateStopped, stateUnknown:
-		return h.Since.After(t)
-	}
-	return false
-}
-
 // inspect adds what only the stack directory and docker know. Failures
 // leave the facts out; the summary is sent anyway.
-func (s *Summarizer) inspect(ctx context.Context, name string, f *StackFacts) {
+func (s *Summarizer) inspect(ctx context.Context, id int64, name string, f *StackFacts) {
 	if s.StacksRoot == "" {
 		return
 	}
@@ -245,6 +211,9 @@ func (s *Summarizer) inspect(ctx context.Context, name string, f *StackFacts) {
 	uctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	checks, err := s.Docker.CheckUpdates(uctx, st.Dir)
 	cancel()
+	if s.Updates != nil {
+		s.Updates.RecordUpdateCheck(id, s.now(), checks, err)
+	}
 	if err != nil {
 		s.Logger.Warn("summary: checking for updates", "stack", name, "error", err)
 		return
