@@ -21,6 +21,7 @@ type SummaryStore interface {
 	MutedStacks(ctx context.Context) (map[int64]bool, error)
 	StacksWithBackupSchedule(ctx context.Context) (map[int64]bool, error)
 	StoppedOnPurpose(ctx context.Context) (map[int64]bool, error)
+	StackHealths(ctx context.Context) (map[int64]store.StackHealth, error)
 	JobsInState(ctx context.Context, state jobs.State) ([]store.Job, error)
 	JobsFinishedBetween(ctx context.Context, from, to time.Time) ([]store.Job, error)
 	AuditBetween(ctx context.Context, from, to time.Time) ([]store.AuditEntry, error)
@@ -173,6 +174,10 @@ func (s *Summarizer) Collect(ctx context.Context, from, to time.Time, settings s
 	if err != nil {
 		return in, err
 	}
+	healths, err := s.Store.StackHealths(ctx)
+	if err != nil {
+		return in, err
+	}
 	running, err := s.Store.JobsInState(ctx, jobs.StateRunning)
 	if err != nil {
 		return in, err
@@ -187,13 +192,29 @@ func (s *Summarizer) Collect(ctx context.Context, from, to time.Time, settings s
 		}
 		f := StackFacts{Name: sum.Name, Muted: muted[sum.ID], HasRepository: sum.HasRepository,
 			HasBackupSchedule: scheduled[sum.ID], LastBackup: sum.LastBackup, LastGood: sum.LastFinal.Time,
-			Busy: busy[sum.ID], StoppedOnPurpose: onPurpose[sum.ID]}
-		if !f.Muted {
+			Busy: busy[sum.ID], StoppedOnPurpose: onPurpose[sum.ID], Backup: sum.Backup, Run: sum.Run}
+		if h, ok := healths[sum.ID]; ok {
+			f.RanSinceBackup = ranSince(h, f.LastGood)
+		}
+		if !f.Muted && f.Run != store.RunStandby {
 			s.inspect(ctx, sum.Name, &f)
 		}
 		in.Stacks = append(in.Stacks, f)
 	}
 	return in, nil
+}
+
+// ranSince reports whether the stack monitor saw the stack run after t:
+// it runs now, or it stopped after t. A backup of a stopped stack leaves
+// it stopped, so "use, stop, back up" does not count as a run.
+func ranSince(h store.StackHealth, t time.Time) bool {
+	switch h.State {
+	case stateStarted, stateDegraded:
+		return true
+	case stateStopped, stateUnknown:
+		return h.Since.After(t)
+	}
+	return false
 }
 
 // inspect adds what only the stack directory and docker know. Failures

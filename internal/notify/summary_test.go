@@ -54,6 +54,27 @@ func TestSummaryAttention(t *testing.T) {
 		with("gitea", func(f *StackFacts) { f.UpdatesAvailable = 1 }),
 		with("vaultwarden", func(f *StackFacts) { f.UpdatesAvailable = 2 }),
 		with("muted", func(f *StackFacts) { f.Muted, f.HasRepository = true, false }),
+		// Intent (issue #51).
+		with("staging", func(f *StackFacts) {
+			f.Backup, f.HasRepository, f.HasBackupSchedule, f.LastGood = store.BackupNotNeeded, false, false, time.Time{}
+		}),
+		with("test", func(f *StackFacts) {
+			f.Backup, f.HasBackupSchedule, f.LastBackup.State = store.BackupNotNeeded, false, jobs.StateFailed
+		}),
+		with("adminer", func(f *StackFacts) {
+			f.Run, f.Condition, f.HasBackupSchedule = store.RunOnDemand, docker.ConditionStopped, false
+			f.LastGood = periodTo.Add(-30 * 24 * time.Hour) // old, but it did not run since
+		}),
+		with("openproject", func(f *StackFacts) {
+			f.Run, f.Condition, f.HasBackupSchedule, f.RanSinceBackup = store.RunOnDemand, docker.ConditionStopped, false, true
+		}),
+		with("wiki", func(f *StackFacts) {
+			f.Run, f.HasBackupSchedule, f.LastGood = store.RunOnDemand, false, time.Time{}
+		}),
+		with("seafile", func(f *StackFacts) {
+			f.Run, f.Condition, f.HasBackupSchedule, f.UpdatesAvailable = store.RunStandby, docker.ConditionStopped, false, 1
+		}),
+		with("immich", func(f *StackFacts) { f.Run, f.HasRepository = store.RunStandby, false }),
 	}}
 	s := BuildSummary(in)
 	want := []string{
@@ -65,13 +86,44 @@ func TestSummaryAttention(t *testing.T) {
 		"nextcloud: degraded (redis is not running)",
 		"crashed: stopped",
 		"halfway: restore incomplete",
+		"test: last backup failed, last good 6 h ago",
+		"openproject: changed since last backup",
+		"wiki: never backed up",
 		"updates available: gitea, vaultwarden",
 	}
 	if !slices.Equal(s.Attention, want) {
 		t.Errorf("attention:\n  %s", strings.Join(s.Attention, "\n  "))
 	}
-	if s.Stacks != 13 {
-		t.Errorf("stacks %d, want 13 (muted left out)", s.Stacks)
+	if s.Stacks != 18 {
+		t.Errorf("stacks %d, want 18 (muted and standby left out)", s.Stacks)
+	}
+	if !slices.Equal(s.Standby, []string{"seafile", "immich"}) {
+		t.Errorf("standby: %v", s.Standby)
+	}
+	body := FormatSummary("nas01", s, time.UTC).Body
+	if !strings.Contains(body, "need attention:\n") || !strings.Contains(body, "\n💤 In standby: seafile, immich\n") {
+		t.Errorf("body:\n%s", body)
+	}
+}
+
+func TestRanSince(t *testing.T) {
+	backup := periodFrom
+	tests := []struct {
+		state string
+		since time.Time
+		want  bool
+	}{
+		{stateStarted, backup.Add(-time.Hour), true},  // runs now
+		{stateDegraded, backup.Add(-time.Hour), true}, // runs now
+		{stateStopped, backup.Add(time.Hour), true},   // stopped after the backup: ran in between
+		{stateStopped, backup.Add(-time.Hour), false}, // stopped before the backup and stayed stopped
+		{stateUnknown, backup.Add(time.Hour), true},   // unreadable after a run
+		{stateMissing, backup.Add(time.Hour), false},  // gone
+	}
+	for _, tt := range tests {
+		if got := ranSince(store.StackHealth{State: tt.state, Since: tt.since}, backup); got != tt.want {
+			t.Errorf("%s since %v: %t, want %t", tt.state, tt.since, got, tt.want)
+		}
 	}
 }
 
@@ -198,6 +250,7 @@ type fakeSummaryStore struct {
 	sentAt   time.Time
 	stacks   []store.StackSummary
 	jobs     []store.Job
+	healths  map[int64]store.StackHealth
 }
 
 func (f *fakeSummaryStore) NotifySettings(context.Context) (store.NotifySettings, error) {
@@ -216,6 +269,9 @@ func (f *fakeSummaryStore) StacksWithBackupSchedule(context.Context) (map[int64]
 	return map[int64]bool{1: true}, nil
 }
 func (f *fakeSummaryStore) StoppedOnPurpose(context.Context) (map[int64]bool, error) { return nil, nil }
+func (f *fakeSummaryStore) StackHealths(context.Context) (map[int64]store.StackHealth, error) {
+	return f.healths, nil
+}
 func (f *fakeSummaryStore) JobsInState(context.Context, jobs.State) ([]store.Job, error) {
 	return nil, nil
 }
@@ -291,5 +347,37 @@ func TestSummarizerSchedule(t *testing.T) {
 	s.Step(ctx)
 	if len(snd.sent) != 3 {
 		t.Fatal("summary off")
+	}
+}
+
+func TestCollectIntent(t *testing.T) {
+	now := time.Date(2026, 11, 25, 7, 0, 0, 0, time.UTC)
+	backup := now.Add(-48 * time.Hour)
+	final := store.FinalBackup{JobBrief: store.JobBrief{Time: backup}}
+	st := &fakeSummaryStore{
+		stacks: []store.StackSummary{
+			{Stack: store.Stack{ID: 1, Name: "adminer", Present: true, Run: store.RunOnDemand}, HasRepository: true, LastFinal: final},
+			{Stack: store.Stack{ID: 2, Name: "wiki", Present: true, Run: store.RunOnDemand}, HasRepository: true, LastFinal: final},
+			{Stack: store.Stack{ID: 3, Name: "staging", Present: true, Backup: store.BackupNotNeeded}},
+		},
+		healths: map[int64]store.StackHealth{
+			1: {StackID: 1, State: stateStopped, Since: backup.Add(-time.Hour)},
+			2: {StackID: 2, State: stateStopped, Since: backup.Add(time.Hour)},
+		},
+	}
+	s := &Summarizer{Store: st, Logger: slog.New(slog.DiscardHandler)}
+	in, err := s.Collect(context.Background(), now.Add(-24*time.Hour), now, store.NotifySettings{StaleDays: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]StackFacts{}
+	for _, f := range in.Stacks {
+		got[f.Name] = f
+	}
+	if got["adminer"].RanSinceBackup || !got["wiki"].RanSinceBackup {
+		t.Errorf("ran since backup: adminer %t, wiki %t", got["adminer"].RanSinceBackup, got["wiki"].RanSinceBackup)
+	}
+	if got["staging"].Backup != store.BackupNotNeeded || got["adminer"].Run != store.RunOnDemand {
+		t.Errorf("intent not passed on: %+v", got)
 	}
 }

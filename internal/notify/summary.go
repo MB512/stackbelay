@@ -33,6 +33,12 @@ type StackFacts struct {
 	RestoreIncomplete bool
 	// UpdatesAvailable counts running services with a newer image.
 	UpdatesAvailable int
+	// Backup and Run are the admin's intent (issue #51).
+	Backup store.BackupIntent
+	Run    store.RunIntent
+	// RanSinceBackup: the stack ran after LastGood (stack monitor); only
+	// used for on-demand stacks.
+	RanSinceBackup bool
 }
 
 // SummaryInput is everything a summary is built from.
@@ -48,8 +54,9 @@ type SummaryInput struct {
 // Summary holds the sections of a summary message.
 type Summary struct {
 	From, To  time.Time
-	Stacks    int      // stacks covered (present, not muted)
+	Stacks    int      // stacks covered (present, not muted, not in standby)
 	Attention []string // lines, most important first
+	Standby   []string // stacks in standby (issue #51); not attention
 
 	BackupsOK, BackupsFailed, BackupsCancelled int
 
@@ -88,7 +95,7 @@ var settingsGroups = map[string]string{
 	"repository.create": "repositories", "repository.update": "repositories",
 	"repository.delete": "repositories", "repository.init": "repositories",
 	"stack.repository": "stack settings", "stack.source_host": "stack settings",
-	"stack.notify_muted": "stack settings", "stack.forget": "stack settings",
+	"stack.notify_muted": "stack settings", "stack.forget": "stack settings", "stack.intent": "stack settings",
 	"notify.update": "notifications",
 }
 
@@ -105,11 +112,16 @@ func BuildSummary(in SummaryInput) Summary {
 // attention lists what needs attention now, per stack: an incomplete
 // restore, a failed or stale backup, a missing repository or schedule, a
 // degraded or unexpectedly stopped stack; then the stacks with updates.
-// Muted stacks are left out.
+// Muted stacks are left out, stacks in standby are only listed in
+// s.Standby. The admin's intent (issue #51) drops what is intended.
 func attention(in SummaryInput, s *Summary) []string {
 	var lines, updates []string
 	for _, st := range in.Stacks {
 		if st.Muted {
+			continue
+		}
+		if st.Run == store.RunStandby {
+			s.Standby = append(s.Standby, st.Name)
 			continue
 		}
 		s.Stacks++
@@ -119,23 +131,14 @@ func attention(in SummaryInput, s *Summary) []string {
 		if st.RestoreIncomplete {
 			add("restore incomplete")
 		}
-		switch {
-		case !st.HasRepository:
-			add("no repository")
-		case st.LastBackup.State == jobs.StateFailed:
-			add("last backup failed, %s", lastGood(st.LastGood, in.To))
-		case !st.HasBackupSchedule:
-			add("no backup schedule")
-		case st.LastGood.IsZero():
-			add("never backed up")
-		case in.To.Sub(st.LastGood) > in.StaleAfter:
-			add("no backup for %s", formatAge(in.To.Sub(st.LastGood)))
+		if msg := backupAttention(st, in); msg != "" {
+			add("%s", msg)
 		}
 		if !st.Busy {
 			switch {
 			case st.Condition == docker.ConditionDegraded:
 				add("degraded (%s)", strings.Join(st.Problems, "; "))
-			case st.Condition == docker.ConditionStopped && !st.StoppedOnPurpose:
+			case st.Condition == docker.ConditionStopped && !st.StoppedOnPurpose && st.Run != store.RunOnDemand:
 				add("stopped")
 			}
 		}
@@ -147,6 +150,39 @@ func attention(in SummaryInput, s *Summary) []string {
 		lines = append(lines, "updates available: "+strings.Join(updates, ", "))
 	}
 	return lines
+}
+
+// backupAttention is the backup problem of a stack, "" if none. A stack
+// that needs no backup only reports a failed backup (someone ran one); an
+// on-demand stack needs no schedule, only a backup after each run.
+func backupAttention(st StackFacts, in SummaryInput) string {
+	failed := st.LastBackup.State == jobs.StateFailed
+	switch {
+	case st.Backup == store.BackupNotNeeded:
+		if failed && st.HasRepository {
+			return "last backup failed, " + lastGood(st.LastGood, in.To)
+		}
+		return ""
+	case !st.HasRepository:
+		return "no repository"
+	case failed:
+		return "last backup failed, " + lastGood(st.LastGood, in.To)
+	case st.Run == store.RunOnDemand:
+		switch {
+		case st.LastGood.IsZero():
+			return "never backed up"
+		case st.RanSinceBackup:
+			return "changed since last backup"
+		}
+		return ""
+	case !st.HasBackupSchedule:
+		return "no backup schedule"
+	case st.LastGood.IsZero():
+		return "never backed up"
+	case in.To.Sub(st.LastGood) > in.StaleAfter:
+		return "no backup for " + formatAge(in.To.Sub(st.LastGood))
+	}
+	return ""
 }
 
 func lastGood(t, now time.Time) string {
@@ -296,6 +332,9 @@ func FormatSummary(host string, s Summary, loc *time.Location) Message {
 	head := []string{status}
 	for _, a := range s.Attention {
 		head = append(head, "- "+a)
+	}
+	if len(s.Standby) > 0 {
+		head = append(head, "💤 In standby: "+strings.Join(s.Standby, ", "))
 	}
 
 	backups := fmt.Sprintf("📦 Backups: %d ok · %d failed", s.BackupsOK, s.BackupsFailed)

@@ -181,6 +181,11 @@ func (m *Monitor) Step(ctx context.Context) {
 			}
 		}
 		next, ev := advance(h, o, now)
+		if ev != nil && quiet(st, ev.key) {
+			// Intended (issue #51): no message, and no recovery later for
+			// an alert that never went out.
+			ev, next.Alerted = nil, false
+		}
 		if ev != nil {
 			m.emit(ctx, ev.key, st.ID, ev.detail, now)
 		}
@@ -262,6 +267,21 @@ func afterJob(j store.Job) (baseline, alerted bool) {
 		return true, true
 	}
 	return false, false
+}
+
+// quiet reports whether the admin's intent (issue #51) drops an event: a
+// stack in standby sends none, an on-demand stack none for being stopped.
+// The monitor still tracks their state, so the summary knows when an
+// on-demand stack last ran and a stack leaving standby starts from its
+// real state.
+func quiet(st store.Stack, key Key) bool {
+	switch st.Run {
+	case store.RunStandby:
+		return true
+	case store.RunOnDemand:
+		return key == KeyStackStopped
+	}
+	return false
 }
 
 // stackEvent is a message advance decided to send.

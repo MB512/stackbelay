@@ -285,6 +285,47 @@ func TestMonitorFailedJobLeftDown(t *testing.T) {
 	}
 }
 
+func TestMonitorIntent(t *testing.T) {
+	m, st, rd, now := monitorHarness(t)
+	ctx := context.Background()
+	poll := func(n int) {
+		for range n {
+			*now = now.Add(time.Minute)
+			m.Step(ctx)
+		}
+	}
+	st.stacks[0].Run = store.RunOnDemand // web
+	st.stacks[1].Run = store.RunStandby  // db
+	poll(1)                              // baseline: both started
+
+	// Both are stopped outside StackBelay: no message, but the state is tracked.
+	stopped := func(svc string) docker.Overview {
+		return docker.Overview{Services: []string{svc}, Containers: []docker.Container{{Service: svc, State: "exited"}}}
+	}
+	rd.overviews["web"], rd.overviews["db"] = stopped("app"), stopped("postgres")
+	poll(3)
+	if len(st.events) != 0 || st.health[1].State != stateStopped || st.health[2].State != stateStopped ||
+		st.health[1].Alerted || st.health[2].Alerted {
+		t.Fatalf("stopped: %+v %+v", st.events, st.health)
+	}
+
+	// Started again: no recovery for an alert that never went out.
+	rd.overviews["web"] = up("app")
+	poll(2)
+	if len(st.events) != 0 || st.health[1].State != stateStarted {
+		t.Fatalf("started: %+v %+v", st.events, st.health[1])
+	}
+
+	// An on-demand stack that degrades while it runs is still reported.
+	ov := up("app", "redis")
+	ov.Containers[1].State, ov.Containers[1].ExitCode = "exited", 1
+	rd.overviews["web"] = ov
+	poll(3)
+	if len(st.events) != 1 || st.events[0].Kind != string(KeyStackDegraded) {
+		t.Fatalf("degraded: %+v", st.events)
+	}
+}
+
 func TestFormatStackEvents(t *testing.T) {
 	tests := []struct {
 		ev        Event
