@@ -173,8 +173,10 @@ attackers reaching the UI, a leaked database file.
     in total.
 
 14. **Notifications** (issues #47, #56). The manager sends HTTPS (or
-    HTTP) requests to the ntfy server of `STACKBELAY_NTFY_URL`; that is
-    its only outbound connection besides registries and repositories. The
+    HTTP) requests to the ntfy server of `STACKBELAY_NTFY_URL`; besides
+    registries, repositories and the heartbeat (`STACKBELAY_HEARTBEAT_URL`,
+    a plain `GET` without data, URL never logged or echoed in errors,
+    issue #57) it has no other outbound connection. The
     URL must be http(s) without credentials, query or fragment. The access
     token (`STACKBELAY_NTFY_TOKEN`) is sent only in the `Authorization`
     header; token and topic are never logged (on a public server the

@@ -41,7 +41,11 @@ All notable changes to StackBelay. The format is based on
   when it left services down that ran before it. Jobs that fail together
   are sent as one message. Configured with `STACKBELAY_NTFY_URL` (the
   topic's URL) and `STACKBELAY_NTFY_TOKEN`; `manager notify-test` sends a
-  test message. To notice a manager that is down, monitor `/healthz`.
+  test message.
+
+- **Heartbeat** (#57): with `STACKBELAY_HEARTBEAT_URL` the manager
+  requests that URL once a minute while it works, so a dead man's switch
+  such as Healthchecks.io reports a manager that is down.
 
 ## [0.1.0] - 2026-11-24
 

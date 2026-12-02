@@ -188,13 +188,18 @@ Environment variables only.
 | `STACKBELAY_ENABLE_SHELL` | `true` gives admins a shell in stack containers ("Shell" per container on the Status tab), default `false` |
 | `STACKBELAY_NTFY_URL` | URL of an [ntfy](https://ntfy.sh) topic, e.g. `https://ntfy.sh/my-secret-topic`: every failed job is reported there. Unset: no notifications. Test with `docker compose exec stackbelay /app/manager notify-test` |
 | `STACKBELAY_NTFY_TOKEN` | ntfy access token, if the topic needs one |
+| `STACKBELAY_HEARTBEAT_URL` | requested with GET once a minute while the manager works, e.g. a [Healthchecks.io](https://healthchecks.io) ping URL `https://hc-ping.com/<uuid>` or an Uptime Kuma push URL; unset: off |
 | `STACKBELAY_BACKUP_MAX_AGE` | the overview lists a stack whose last good backup is older, e.g. `192h` for weekly backups, default `48h` |
 | `STACKBELAY_LOG_LEVEL` | `debug`, `info`, `warn`, `error` |
 | `TZ` | time zone of the schedules and of all times shown in the UI, e.g. `Europe/Berlin` (default UTC); an unknown zone stops the start |
 
 Notifications only report failed jobs, so a manager that is down stays
-silent. To notice that, watch `/healthz` with an uptime monitor (e.g.
-Uptime Kuma); it answers `200` while the manager and its database work.
+silent. To notice that, set `STACKBELAY_HEARTBEAT_URL` to a dead man's
+switch such as Healthchecks.io (works behind NAT), or watch `/healthz`
+from an uptime monitor that can reach the manager. Set the grace period
+longer than the manager is stopped during the backup of its own stack
+(up to `STACKBELAY_DOWNTIME_TIMEOUT`, usually a few minutes), e.g. 30
+minutes.
 
 ## Security
 

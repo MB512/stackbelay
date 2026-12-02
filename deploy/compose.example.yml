@@ -49,6 +49,8 @@ services:
       # "docker compose exec stackbelay /app/manager notify-test"):
       # STACKBELAY_NTFY_URL: https://ntfy.sh/my-secret-topic
       # STACKBELAY_NTFY_TOKEN: tk_...
+      # Dead man's switch, e.g. Healthchecks.io: pinged once a minute.
+      # STACKBELAY_HEARTBEAT_URL: https://hc-ping.com/<uuid>
     ports:
       - "127.0.0.1:8080:8080"
     volumes:

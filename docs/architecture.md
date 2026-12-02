@@ -54,6 +54,7 @@ Environment variables only.
 | `STACKBELAY_ENABLE_SHELL` | admin-only container shells, default `false`, see "Container shell" |
 | `STACKBELAY_NTFY_URL` | ntfy topic URL for notifications of failed jobs (e.g. `https://ntfy.sh/my-topic`); unset: off, see "Notifications" |
 | `STACKBELAY_NTFY_TOKEN` | optional ntfy access token |
+| `STACKBELAY_HEARTBEAT_URL` | GET once a minute while the database answers (dead man's switch), unset: off, see "Notifications" |
 | `STACKBELAY_BACKUP_MAX_AGE` | overview: a last consistent backup older than this needs attention (at least `1h`), default `48h` |
 | `STACKBELAY_LOG_LEVEL` | `debug`, `info`, `warn`, `error` |
 | `TZ` | zone of cron schedules and of all times in the UI; the zone database is built in; an unknown zone is an error |
@@ -838,8 +839,15 @@ setting the links and routes do not exist.
 Push messages through [ntfy](https://ntfy.sh) for **failed jobs** only
 (issues #47, #56), configured by `STACKBELAY_NTFY_URL` (the topic's URL)
 and `STACKBELAY_NTFY_TOKEN`; off without a URL. `manager notify-test`
-sends a test message. A manager that is down sends nothing: watch
-`/healthz` from outside.
+sends a test message.
+
+**Heartbeat** (issue #57). A manager that is down sends nothing, so with
+`STACKBELAY_HEARTBEAT_URL` it requests that URL with `GET` once a minute
+while the database answers (`cmd/manager/heartbeat.go`); a dead man's
+switch such as Healthchecks.io alerts when the requests stop. No retries
+(the next beat is one); only changes (failing, working again) are logged,
+never the URL (its token is the secret). The grace period there must cover
+the manager being stopped by the backup of its own stack.
 
 **Outbox.** `store.FinishJob` (and `ImportJob`) writes a `notify_events`
 row in the job's transaction. The notifier goroutine (`notify.Notifier`)
