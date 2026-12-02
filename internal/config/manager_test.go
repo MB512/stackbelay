@@ -120,3 +120,54 @@ func TestLoadManagerErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadManagerNtfy(t *testing.T) {
+	base := map[string]string{"STACKS_ROOT": "/home/docker", "STACKBELAY_HOSTNAME": "host-a"}
+	tests := []struct {
+		url, token         string
+		server, topic, err string
+	}{
+		{"", "", "", "", ""}, // off
+		{"https://ntfy.sh/backups", "", "https://ntfy.sh", "backups", ""},
+		{"https://example.org/ntfy/nas_01/", "tk_x", "https://example.org/ntfy", "nas_01", ""},
+		{"http://ntfy:8080/b-1", "", "http://ntfy:8080", "b-1", ""},
+		{"https://ntfy.sh", "", "", "", "must end with the topic"},
+		{"https://ntfy.sh/a b", "", "", "", "must end with the topic"},
+		{"ftp://ntfy.sh/x", "", "", "", "http:// or https://"},
+		{"https://u:p@ntfy.sh/x", "", "", "", "credentials"},
+		{"https://ntfy.sh/x?auth=1", "", "", "", "query"},
+		{"", "tk_x", "", "", "STACKBELAY_NTFY_URL is not"},
+	}
+	for _, tt := range tests {
+		env := map[string]string{"STACKBELAY_NTFY_URL": tt.url, "STACKBELAY_NTFY_TOKEN": tt.token}
+		for k, v := range base {
+			env[k] = v
+		}
+		c, err := LoadManager(lookup(env), noFiles)
+		if tt.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.err) {
+				t.Errorf("%q: error %v, want %q", tt.url, err, tt.err)
+			}
+			continue
+		}
+		if err != nil || c.NtfyServer != tt.server || c.NtfyTopic != tt.topic || c.NtfyToken != tt.token {
+			t.Errorf("%q: %q %q %q, %v", tt.url, c.NtfyServer, c.NtfyTopic, c.NtfyToken, err)
+		}
+	}
+}
+
+func TestLoadManagerBackupMaxAge(t *testing.T) {
+	for v, want := range map[string]time.Duration{"": 48 * time.Hour, "192h": 192 * time.Hour, "30m": 0, "x": 0} {
+		c, err := LoadManager(lookup(map[string]string{"STACKS_ROOT": "/home/docker", "STACKBELAY_HOSTNAME": "h",
+			"STACKBELAY_BACKUP_MAX_AGE": v}), noFiles)
+		if want == 0 {
+			if err == nil {
+				t.Errorf("%q: no error", v)
+			}
+			continue
+		}
+		if err != nil || c.BackupMaxAge != want {
+			t.Errorf("%q: %v, %v", v, c.BackupMaxAge, err)
+		}
+	}
+}

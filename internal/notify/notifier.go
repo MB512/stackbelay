@@ -2,7 +2,6 @@ package notify
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"time"
 
@@ -11,10 +10,8 @@ import (
 
 // Store is what the notifier needs from the database (*store.Store).
 type Store interface {
-	NotifySettings(ctx context.Context) (store.NotifySettings, error)
 	NotifyEvents(ctx context.Context) ([]store.NotifyEvent, error)
 	DeleteNotifyEvents(ctx context.Context, ids []int64) error
-	MutedStacks(ctx context.Context) (map[int64]bool, error)
 }
 
 // Sender delivers a message (*NTFY; a fake in tests).
@@ -44,6 +41,9 @@ const (
 type Notifier struct {
 	Store  Store
 	Sender Sender
+	// Target is where messages go; without a topic notifications are off
+	// and the outbox is only drained.
+	Target Target
 	// Host names this host in messages (STACKBELAY_HOSTNAME, shortened).
 	Host   string
 	Logger *slog.Logger
@@ -79,7 +79,7 @@ func (n *Notifier) Run(ctx context.Context) {
 }
 
 // Step looks at the outbox once: it drops events that do not become a
-// message (notifications off, event type off, stack muted, too old) and
+// message (notifications off, job did not fail, too old) and
 // sends the rest as one message once the window has passed. Run calls it
 // in a loop; tests call it directly.
 func (n *Notifier) Step(ctx context.Context) {
@@ -91,35 +91,24 @@ func (n *Notifier) Step(ctx context.Context) {
 	if len(events) == 0 {
 		return
 	}
-	settings, err := n.Store.NotifySettings(ctx)
-	if err != nil {
-		n.Logger.Error("notifications: reading settings", "error", err)
-		return
-	}
-	muted, err := n.Store.MutedStacks(ctx)
-	if err != nil {
-		n.Logger.Error("notifications: reading muted stacks", "error", err)
-		return
-	}
-	target, on := TargetOf(settings)
+	on := n.Target.Topic != ""
 	now := n.now()
 
 	var drop, send []int64
 	var batch []Event
 	var oldest, newest time.Time
 	for _, row := range events {
-		ev, ok := toEvent(row)
-		key := ev.Key
+		key, ok := Classify(row.Job)
 		switch {
-		case !on || !ok || !Enabled(settings.Events, key) || muted[row.StackID]:
+		case !on || !ok:
 			drop = append(drop, row.ID)
 		case now.Sub(row.CreatedAt) > giveUp:
 			n.Logger.Warn("notifications: dropping an event that could not be sent for too long",
-				"job_id", row.Job.ID, "stack", row.StackName, "event", key, "since", row.CreatedAt)
+				"job_id", row.Job.ID, "stack", row.Job.StackName, "event", key, "since", row.CreatedAt)
 			drop = append(drop, row.ID)
 		default:
 			send = append(send, row.ID)
-			batch = append(batch, ev)
+			batch = append(batch, Event{Key: key, Job: row.Job})
 			if oldest.IsZero() || row.CreatedAt.Before(oldest) {
 				oldest = row.CreatedAt
 			}
@@ -147,7 +136,7 @@ func (n *Notifier) Step(ctx context.Context) {
 	msg := Format(n.Host, batch, loc)
 	sctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	if err := n.Sender.Send(sctx, target, msg); err != nil {
+	if err := n.Sender.Send(sctx, n.Target, msg); err != nil {
 		n.failures++
 		n.Logger.Warn("notifications: sending failed, retrying later", "events", len(batch),
 			"retry_in", n.backoff().String(), "error", err)
@@ -179,22 +168,4 @@ func (n *Notifier) delete(ctx context.Context, ids []int64) {
 	if err := n.Store.DeleteNotifyEvents(ctx, ids); err != nil {
 		n.Logger.Error("notifications: deleting events", "error", err)
 	}
-}
-
-// toEvent turns an outbox row into an event. ok is false for a row that
-// never becomes a message (see Classify) or has an unknown kind.
-func toEvent(row store.NotifyEvent) (Event, bool) {
-	if row.Kind == "" {
-		key, ok := Classify(row.Job)
-		// A job an admin started with notifications muted (issue #50).
-		return Event{Key: key, Job: row.Job}, ok && !row.Job.Options.NotifyMuted
-	}
-	key := Key(row.Kind)
-	if _, ok := Info(key); !ok {
-		return Event{}, false
-	}
-	ev := Event{Key: key, Stack: row.StackName}
-	// A detail that does not parse only leaves the message shorter.
-	_ = json.Unmarshal([]byte(row.Detail), &ev.Detail)
-	return ev, true
 }

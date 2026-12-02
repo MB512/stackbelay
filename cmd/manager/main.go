@@ -40,6 +40,10 @@ func main() {
 		// Used by the image's HEALTHCHECK; see healthcheck.go.
 		os.Exit(healthcheck(context.Background(), os.Getenv, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "notify-test" {
+		// Sends a test notification; see notifytest.go.
+		os.Exit(notifyTest(context.Background(), os.Getenv, os.ReadFile, &notify.NTFY{}, os.Stdout))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	code := run(ctx, os.Getenv, os.ReadFile, os.Stderr, nil)
 	stop()
@@ -88,10 +92,6 @@ func run(ctx context.Context, getenv func(string) string, readFile func(string) 
 		// shown as unavailable with this reason.
 		log.Error("backups and restores are unavailable", "error", jobsErr)
 	}
-	ntfy := &notify.NTFY{}
-	// Admins' temporary mutes (issue #50), shared by the web server and
-	// the stack monitor.
-	mutes := &notify.Mutes{}
 	srv := &web.Server{
 		Store: st, Logger: log, SessionTTL: cfg.SessionTTL, SecureCookies: !cfg.AllowInsecureHTTP,
 		// The manager runs only read-only restic commands itself, plus
@@ -125,9 +125,8 @@ func run(ctx context.Context, getenv func(string) string, readFile func(string) 
 		CleanupImageMinAge: cfg.CleanupImageMinAge,
 		Shells:             &docker.CLI{},
 		Hostname:           cfg.Hostname,
-		// "Send test" on the notification settings page.
-		Notify: ntfy,
-		Mutes:  mutes,
+		// Overview: a stack whose last good backup is older needs attention.
+		BackupMaxAge: cfg.BackupMaxAge,
 		// All times in the UI are shown in the manager's time zone (TZ).
 		Location: cfg.TimeZone,
 		// On SIGTERM open live streams end at once (clients reconnect)
@@ -190,22 +189,17 @@ func run(ctx context.Context, getenv func(string) string, readFile func(string) 
 		log.Info("scheduler started", "time_zone", time.Now().Format("MST -07:00"))
 		go sched.Run(ctx)
 	}
-	// Notifications (issue #47): sends the outbox the job results fill.
-	// It runs even while notifications are off, to drain the outbox.
-	notifier := &notify.Notifier{Store: st, Sender: ntfy, Host: notify.ShortHost(cfg.Hostname),
+	// Notifications of failed jobs (issues #47, #56): sends the outbox the
+	// job results fill. It runs even while notifications are off, to drain
+	// the outbox.
+	notifier := &notify.Notifier{Store: st, Sender: &notify.NTFY{}, Host: notify.ShortHost(cfg.Hostname),
+		Target: notify.Target{ServerURL: cfg.NtfyServer, Topic: cfg.NtfyTopic, Token: cfg.NtfyToken},
 		Logger: log, Location: cfg.TimeZone}
+	if cfg.NtfyTopic != "" {
+		// The topic is not logged: on a public server it is the only secret.
+		log.Info("notifications of failed jobs on", "server", cfg.NtfyServer)
+	}
 	go notifier.Run(ctx)
-	// The periodic summary (issue #48): read-only "docker compose ps" and
-	// update checks ("docker buildx imagetools inspect") when it is due.
-	summarizer := &notify.Summarizer{Store: st, Sender: ntfy, Docker: &docker.CLI{}, StacksRoot: cfg.StacksRoot,
-		// Its update checks are shown on the overview page (issue #52).
-		Updates:  srv,
-		Hostname: cfg.Hostname, Logger: log, Location: cfg.TimeZone}
-	go summarizer.Run(ctx)
-	// The stack monitor (issue #49): read-only "docker compose ps" of
-	// every stack once a minute; its events go through the outbox.
-	monitor := &notify.Monitor{Store: st, Docker: &docker.CLI{}, StacksRoot: cfg.StacksRoot, Logger: log, Mutes: mutes}
-	go monitor.Run(ctx)
 
 	select {
 	case err := <-serveErr:

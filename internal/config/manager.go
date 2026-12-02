@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -64,6 +66,13 @@ type Manager struct {
 	// unset. Go reads TZ for time.Local too; loading it here gives the
 	// zone its name and turns a typo into an error instead of silent UTC.
 	TimeZone *time.Location
+	// NtfyServer and NtfyTopic come from STACKBELAY_NTFY_URL (the topic's
+	// URL, e.g. https://ntfy.sh/my-topic); empty: notifications are off.
+	// NtfyToken (STACKBELAY_NTFY_TOKEN) is an optional ntfy access token.
+	NtfyServer, NtfyTopic, NtfyToken string
+	// BackupMaxAge: a stack whose last consistent backup is older needs
+	// attention on the overview (STACKBELAY_BACKUP_MAX_AGE, default 48h).
+	BackupMaxAge time.Duration
 
 	// SecretKey encrypts repository credentials. From STACKBELAY_SECRET_KEY
 	// (base64) or STACKBELAY_SECRET_KEY_FILE (file containing the base64 key).
@@ -96,6 +105,9 @@ func LoadManager(getenv func(string) string, readFile func(string) ([]byte, erro
 		JobLogRetention: 90 * 24 * time.Hour,
 
 		CleanupImageMinAge: 7 * 24 * time.Hour,
+		BackupMaxAge:       48 * time.Hour,
+
+		NtfyToken: getenv("STACKBELAY_NTFY_TOKEN"),
 	}
 	c.StacksRoot, errs = absPath(getenv, "STACKS_ROOT", "", errs)
 	c.DataDir, errs = absPath(getenv, "STACKBELAY_DATA_DIR", "/data", errs)
@@ -135,6 +147,22 @@ func LoadManager(getenv func(string) string, readFile func(string) ([]byte, erro
 		} else {
 			c.JobLogRetention = d
 		}
+	}
+	if v := getenv("STACKBELAY_BACKUP_MAX_AGE"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < time.Hour {
+			errs = append(errs, fmt.Errorf("STACKBELAY_BACKUP_MAX_AGE: invalid duration %q (at least 1h, e.g. 48h or 192h)", v))
+		} else {
+			c.BackupMaxAge = d
+		}
+	}
+	if v := getenv("STACKBELAY_NTFY_URL"); v != "" {
+		var err error
+		if c.NtfyServer, c.NtfyTopic, err = splitNtfyURL(v); err != nil {
+			errs = append(errs, fmt.Errorf("STACKBELAY_NTFY_URL: %w", err))
+		}
+	} else if c.NtfyToken != "" {
+		errs = append(errs, errors.New("STACKBELAY_NTFY_TOKEN is set but STACKBELAY_NTFY_URL is not"))
 	}
 	if v := getenv("STACKBELAY_ENABLE_SHELL"); v != "" {
 		b, err := strconv.ParseBool(v)
@@ -186,6 +214,33 @@ func LoadManager(getenv func(string) string, readFile func(string) ([]byte, erro
 	}
 
 	return c, errors.Join(errs...)
+}
+
+// ntfyTopic is what ntfy accepts as a topic name.
+var ntfyTopic = regexp.MustCompile(`^[-_A-Za-z0-9]{1,64}$`)
+
+// splitNtfyURL splits the URL of an ntfy topic ("https://ntfy.sh/backups")
+// into the server URL ("https://ntfy.sh") and the topic ("backups"). The
+// server may have a path prefix. Credentials belong in
+// STACKBELAY_NTFY_TOKEN, not in the URL.
+func splitNtfyURL(raw string) (server, topic string, err error) {
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https"):
+		return "", "", errors.New("must be the http:// or https:// URL of a topic, e.g. https://ntfy.sh/my-topic")
+	case u.User != nil:
+		return "", "", errors.New("must not contain credentials; use STACKBELAY_NTFY_TOKEN")
+	case u.RawQuery != "" || u.Fragment != "":
+		return "", "", errors.New("must not have a query or fragment")
+	}
+	path := strings.TrimRight(u.Path, "/")
+	i := strings.LastIndex(path, "/")
+	topic = path[i+1:]
+	if i < 0 || !ntfyTopic.MatchString(topic) {
+		return "", "", errors.New("must end with the topic (letters, digits, - and _, at most 64), e.g. https://ntfy.sh/my-topic")
+	}
+	u.Path = path[:i]
+	return u.String(), topic, nil
 }
 
 // smallCount reads a whole number from 1 to 32; def if unset.

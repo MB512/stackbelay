@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -91,24 +90,6 @@ func TestOverviewCheckUpdates(t *testing.T) {
 	// A CSRF token is required.
 	if r := e.post("/overview/check-updates", nil); r.status != http.StatusForbidden {
 		t.Errorf("without token: %d", r.status)
-	}
-}
-
-func TestRecordUpdateCheck(t *testing.T) {
-	e, _, _ := setupJobsEnv(t)
-	e.setupStatus()
-	web, _ := e.st.StackByName(context.Background(), "web")
-	db, _ := e.st.StackByName(context.Background(), "db")
-
-	// Checks of the summary show up like manual ones; a failed one is no update.
-	e.server.RecordUpdateCheck(web.ID, e.clock(), []docker.ImageCheck{{Service: "app", Running: true, Status: docker.UpdateAvailable}}, nil)
-	e.server.RecordUpdateCheck(db.ID, e.clock(), nil, errors.New("registry down"))
-	r := e.get("/overview/attention")
-	if !strings.Contains(r.body, `updates available: <a href="/stacks/web/update">web</a></li>`) {
-		t.Errorf("attention:\n%s", r.body)
-	}
-	if res := e.server.updateResults.get(db.ID); res == nil || !strings.Contains(res.Error, "registry down") {
-		t.Errorf("failed check: %+v", res)
 	}
 }
 

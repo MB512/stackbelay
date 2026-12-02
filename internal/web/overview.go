@@ -11,14 +11,13 @@ import (
 
 	"github.com/MB512/stackbelay/internal/auth"
 	"github.com/MB512/stackbelay/internal/docker"
-	"github.com/MB512/stackbelay/internal/notify"
 	"github.com/MB512/stackbelay/internal/stacks"
 	"github.com/MB512/stackbelay/internal/store"
 )
 
 // The "needs attention" block of the overview page (issue #52): the
-// summary's attention rules (notify.BuildAttention) applied to the stacks
-// the user may view, now.
+// attention rules (buildAttentionItems) applied to the stacks the user may
+// view, now.
 
 // attentionView is the data of the "attention" fragment.
 type attentionView struct {
@@ -84,28 +83,22 @@ func (s *Server) visibleStacks(ctx context.Context) ([]overviewStack, error) {
 func (s *Server) buildAttention(ctx context.Context, list []overviewStack) (attentionView, error) {
 	a := authFrom(ctx)
 	view := attentionView{CSRF: a.Session.CSRFToken}
-	records, err := notify.LoadStackRecords(ctx, s.Store)
+	records, err := s.loadStackRecords(ctx)
 	if err != nil {
 		return view, err
 	}
-	settings, err := s.Store.NotifySettings(ctx)
-	if err != nil {
-		return view, err
-	}
-	facts := make([]notify.StackFacts, len(list))
+	facts := make([]stackFacts, len(list))
 	var wg sync.WaitGroup
 	for i, os := range list {
-		facts[i] = records.Facts(os.sum)
+		facts[i] = records.facts(os.sum)
 		f := &facts[i]
-		if f.Muted || f.Run == store.RunStandby {
+		if f.Run == store.RunStandby {
 			continue
 		}
 		if s.StacksRoot != "" {
 			f.RestoreIncomplete = stacks.RestoreIncomplete(filepath.Join(s.StacksRoot, os.sum.Name))
 		}
-		if check := s.lastCheckOf(os.sum); check.UpdateAvailable() {
-			f.UpdatesAvailable = 1
-		}
+		f.UpdatesAvailable = s.lastCheckOf(os.sum).UpdateAvailable()
 		if res := s.updateResults.get(os.sum.ID); res != nil && (view.CheckedAt.IsZero() || res.At.Before(view.CheckedAt)) {
 			view.CheckedAt = res.At
 		}
@@ -127,15 +120,15 @@ func (s *Server) buildAttention(ctx context.Context, list []overviewStack) (atte
 	}
 	wg.Wait()
 
-	att := notify.BuildAttention(facts, s.now(), time.Duration(max(settings.StaleDays, 1))*24*time.Hour)
-	view.Stacks, view.Count = att.Stacks, att.Count()
+	att := buildAttentionItems(facts, s.now(), s.backupMaxAge())
+	view.Stacks, view.Count = att.Stacks, att.count()
 	byName := map[string]overviewStack{}
 	for _, os := range list {
 		byName[os.sum.Name] = os
 	}
 	for _, it := range att.Items {
 		view.Items = append(view.Items, attentionLink{Stack: it.Stack, Text: it.Text,
-			URL: attentionURL(a.User, byName[it.Stack], it)})
+			URL: attentionURL(a.User, it)})
 	}
 	for _, name := range att.Updates {
 		u := stackURL(name, "")
@@ -162,17 +155,17 @@ func stackURL(name, tab string) string {
 
 // attentionURL is where an item is fixed. The Settings tab is for admins
 // only; other users get the stack's Status tab.
-func attentionURL(user store.User, os overviewStack, it notify.AttentionItem) string {
+func attentionURL(user store.User, it attentionItem) string {
 	switch it.Kind {
-	case notify.AttentionNoRepository, notify.AttentionNoSchedule:
+	case attentionNoRepository, attentionNoSchedule:
 		if user.IsAdmin {
 			return stackURL(it.Stack, tabSettings)
 		}
-	case notify.AttentionBackupFailed:
+	case attentionBackupFailed:
 		if it.JobID != "" {
 			return "/jobs/" + url.PathEscape(it.JobID)
 		}
-	case notify.AttentionNeverBackedUp, notify.AttentionStale, notify.AttentionChanged:
+	case attentionNeverBackedUp, attentionStale:
 		return stackURL(it.Stack, tabBackups)
 	}
 	return stackURL(it.Stack, "")
@@ -202,8 +195,8 @@ func (s *Server) renderAttention(w http.ResponseWriter, r *http.Request, message
 // overviewCheckUpdates runs the update check of every running stack the
 // user may update ("Check now", POST /overview/check-updates), one after
 // the other within the usual limits, then answers the attention block
-// (HTMX) or redirects to the overview. Muted stacks and stacks in standby
-// are skipped: they are not listed anyway.
+// (HTMX) or redirects to the overview. Stacks in standby are skipped: they
+// are not listed anyway.
 func (s *Server) overviewCheckUpdates(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	a := authFrom(ctx)
@@ -212,16 +205,11 @@ func (s *Server) overviewCheckUpdates(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, "listing stacks", err)
 		return
 	}
-	muted, err := s.Store.MutedStacks(ctx)
-	if err != nil {
-		s.internalError(w, r, "listing muted stacks", err)
-		return
-	}
 	checked, failed := 0, 0
 	var refused string
 	for _, os := range list {
 		st := os.sum.Stack
-		if muted[st.ID] || st.Standby() || !auth.Allowed(a.User, os.perm, auth.ActionUpdate) {
+		if st.Standby() || !auth.Allowed(a.User, os.perm, auth.ActionUpdate) {
 			continue
 		}
 		state, err := s.stackStateOf(ctx, st)

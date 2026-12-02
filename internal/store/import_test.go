@@ -172,18 +172,12 @@ func TestForgetStackAndReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.SetStackNotifyMuted(ctx, web, true); err != nil {
-		t.Fatal(err)
-	}
 	if st, _ := s.StackByName(ctx, "web"); st.Removed {
 		t.Fatal("stack with setup counts as removed")
 	}
 
 	if err := s.ForgetStack(ctx, web); err != nil {
 		t.Fatal(err)
-	}
-	if muted, _ := s.MutedStacks(ctx); muted[web] {
-		t.Error("notification mute left")
 	}
 	// Removed (issue #54): found by name, left out of the lists.
 	if st, err := s.StackByName(ctx, "web"); err != nil || !st.Removed {

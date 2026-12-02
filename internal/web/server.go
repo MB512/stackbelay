@@ -16,7 +16,6 @@ import (
 
 	"github.com/MB512/stackbelay/internal/auth"
 	"github.com/MB512/stackbelay/internal/jobs"
-	"github.com/MB512/stackbelay/internal/notify"
 	"github.com/MB512/stackbelay/internal/store"
 )
 
@@ -94,12 +93,9 @@ type Server struct {
 	// snapshots of a stack made on this host are listed and restorable.
 	// Empty: snapshots of all hosts.
 	Hostname string
-	// Notify sends the test message of the notification settings; nil
-	// disables the button.
-	Notify NotifySender
-	// Mutes holds the admins' temporary notification mutes (issue #50),
-	// shared with the stack monitor; nil hides the mute.
-	Mutes *notify.Mutes
+	// BackupMaxAge: a stack whose last consistent backup is older needs
+	// attention (STACKBELAY_BACKUP_MAX_AGE); 0 means 48h.
+	BackupMaxAge time.Duration
 	// Now returns the current time; defaults to time.Now (tests override it).
 	Now func() time.Time
 	// Location is the time zone all times are shown in (the manager's TZ);
@@ -118,6 +114,14 @@ type Server struct {
 	// the State column of the stack list, cached per stack
 	stackStates stateCache
 	shellCheck  time.Duration // session re-check of open shells; default shellSessionCheck (tests shorten it)
+}
+
+// backupMaxAge is BackupMaxAge or its default.
+func (s *Server) backupMaxAge() time.Duration {
+	if s.BackupMaxAge <= 0 {
+		return 48 * time.Hour
+	}
+	return s.BackupMaxAge
 }
 
 // loc is the time zone for displayed times.
@@ -246,12 +250,7 @@ func (s *Server) Handler() (http.Handler, error) {
 				r.Get("/admin/import", s.adminImport)
 				r.Post("/admin/import", s.listImport)
 				r.Post("/admin/import/confirm", s.confirmImport)
-				r.Get("/admin/notifications", s.adminNotifications)
-				r.Post("/admin/notifications", s.saveNotifications)
-				r.Post("/admin/notifications/test", s.testNotification)
-				r.Post("/stacks/{name}/notify-muted", s.setStackNotifyMuted)
 				r.Post("/stacks/{name}/intent", s.setStackIntent)
-				r.Post("/account/notify-mute", s.setAdminMute)
 				r.Get("/admin/host", s.adminHost)
 				r.Post("/admin/host/cleanup", s.startCleanup)
 				r.Post("/admin/host/schedules", s.createHostSchedule)

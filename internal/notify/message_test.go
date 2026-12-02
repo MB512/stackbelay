@@ -37,7 +37,7 @@ func TestFormatOne(t *testing.T) {
 		wantPrio  int
 	}{
 		{"backup failed, stack running again",
-			Event{Key: KeyBackupFailed, Job: finished("immich", jobs.TypeBackup, jobs.StateFailed, "repository not reachable: x", store.JobResult{})},
+			Event{Key: KeyFailed, Job: finished("immich", jobs.TypeBackup, jobs.StateFailed, "repository not reachable: x", store.JobResult{})},
 			"❌ Backup failed · immich",
 			[]string{"nas01 · scheduled · 25 Nov 03:00–03:14", "Services that ran before are running.", "Reason: repository unreachable"},
 			PriorityHigh},
@@ -54,28 +54,16 @@ func TestFormatOne(t *testing.T) {
 			"↩️ Update rolled back · gitea",
 			[]string{"nas01 · scheduled · 25 Nov 03:00–03:14", "Stack runs the previous version.", "Reason: service gitea (unhealthy)"},
 			PriorityHigh},
-		{"update applied",
-			Event{Key: KeyUpdateSucceeded, Job: finished("immich", jobs.TypeUpdate, jobs.StateSucceeded, "",
-				store.JobResult{ImagesChanged: []string{"server", "machine-learning"}})},
-			"✅ Update applied · immich",
-			[]string{"nas01 · scheduled · 25 Nov 03:00–03:14", "Changed: server, machine-learning"},
-			PriorityLow},
 		{"stop failed: no state line",
-			Event{Key: KeyOperationFailed, Job: finished("web", jobs.TypeStop, jobs.StateFailed, "stopping stack: exit status 1", store.JobResult{})},
+			Event{Key: KeyFailed, Job: finished("web", jobs.TypeStop, jobs.StateFailed, "stopping stack: exit status 1", store.JobResult{})},
 			"❌ Stop failed · web",
 			[]string{"nas01 · scheduled · 25 Nov 03:00–03:14", "Reason: stop failed"},
 			PriorityHigh},
 		{"worker lost: state unknown",
-			Event{Key: KeyBackupFailed, Job: finished("web", jobs.TypeBackup, jobs.StateFailed, "the worker container disappeared without reporting a result", store.JobResult{})},
+			Event{Key: KeyFailed, Job: finished("web", jobs.TypeBackup, jobs.StateFailed, "the worker container disappeared without reporting a result", store.JobResult{})},
 			"❌ Backup failed · web",
 			[]string{"nas01 · scheduled · 25 Nov 03:00–03:14", "Reason: worker lost"},
 			PriorityHigh},
-		{"host cleanup",
-			Event{Key: KeyCleanupSucceeded, Job: finished("", jobs.TypeCleanup, jobs.StateSucceeded, "",
-				store.JobResult{RemovedImages: 3, RemovedContainers: 1, FreedBytes: 3 << 29})},
-			"✅ Host cleanup succeeded · host",
-			[]string{"nas01 · scheduled · 25 Nov 03:00–03:14", "Removed 3 images and 1 containers, freed 1.5 GiB."},
-			PriorityLow},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -88,18 +76,18 @@ func TestFormatOne(t *testing.T) {
 }
 
 func TestFormatManualAndOvernight(t *testing.T) {
-	j := finished("web", jobs.TypeBackup, jobs.StateSucceeded, "", store.JobResult{})
+	j := finished("web", jobs.TypeStop, jobs.StateFailed, "stopping stack: x", store.JobResult{})
 	j.Trigger, j.StartedAt, j.FinishedAt = store.TriggerManual, t0.Add(-4*time.Hour), t0.Add(time.Minute)
-	m := Format("nas01", []Event{{Key: KeyBackupSucceeded, Job: j}}, utc)
-	if m.Body != "nas01 · manual · 24 Nov 23:00–25 Nov 03:01" {
+	m := Format("nas01", []Event{{Key: KeyFailed, Job: j}}, utc)
+	if m.Body != "nas01 · manual · 24 Nov 23:00–25 Nov 03:01\nReason: stop failed" {
 		t.Errorf("body %q", m.Body)
 	}
 }
 
 func TestFormatMany(t *testing.T) {
 	backups := []Event{
-		{Key: KeyBackupFailed, Job: finished("immich", jobs.TypeBackup, jobs.StateFailed, "repository not reachable: x", store.JobResult{})},
-		{Key: KeyBackupFailed, Job: finished("gitea", jobs.TypeBackup, jobs.StateFailed, "repository not reachable: x", store.JobResult{})},
+		{Key: KeyFailed, Job: finished("immich", jobs.TypeBackup, jobs.StateFailed, "repository not reachable: x", store.JobResult{})},
+		{Key: KeyFailed, Job: finished("gitea", jobs.TypeBackup, jobs.StateFailed, "repository not reachable: x", store.JobResult{})},
 	}
 	m := Format("nas01", backups, utc)
 	if m.Title != "❌ 2× Backup failed · nas01" || m.Priority != PriorityHigh ||
@@ -110,7 +98,7 @@ func TestFormatMany(t *testing.T) {
 	mixed := append(backups, Event{Key: KeyLeftDown, Job: finished("db", jobs.TypeBackup, jobs.StateFailed, "restarting stack: x",
 		store.JobResult{ServicesDown: []string{"postgres"}})})
 	m = Format("nas01", mixed, utc)
-	if m.Title != "🚨 3 events · nas01" || m.Priority != PriorityUrgent ||
+	if m.Title != "🚨 3 jobs failed · nas01" || m.Priority != PriorityUrgent ||
 		!strings.HasSuffix(m.Body, "🚨 db: backup failed (DOWN: postgres)") {
 		t.Errorf("mixed: %q\n%s", m.Title, m.Body)
 	}
@@ -119,13 +107,13 @@ func TestFormatMany(t *testing.T) {
 func TestFormatLimit(t *testing.T) {
 	var many []Event
 	for i := range 200 {
-		many = append(many, Event{Key: KeyBackupSucceeded, Job: finished(fmt.Sprintf("stack-with-a-long-name-%03d", i), jobs.TypeBackup, jobs.StateSucceeded, "", store.JobResult{})})
+		many = append(many, Event{Key: KeyFailed, Job: finished(fmt.Sprintf("stack-with-a-long-name-%03d", i), jobs.TypeBackup, jobs.StateFailed, "", store.JobResult{})})
 	}
 	m := Format("nas01", many, utc)
 	if len(m.Body) > maxBodyBytes || !strings.HasSuffix(m.Body, " more") || !strings.Contains(m.Body, "stack-with-a-long-name-000") {
 		t.Errorf("body of %d bytes, ends %q", len(m.Body), m.Body[len(m.Body)-40:])
 	}
-	if m.Title != "✅ 200× Backup succeeded · nas01" {
+	if m.Title != "❌ 200× Backup failed · nas01" {
 		t.Errorf("title %q", m.Title)
 	}
 }

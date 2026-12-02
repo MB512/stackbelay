@@ -64,16 +64,6 @@ func (u *updateResults) set(stackID int64, res *updateResult) {
 	u.m[stackID] = res
 }
 
-// RecordUpdateCheck keeps the result of an update check made elsewhere
-// (the summary, issue #52), so pages show it like a manual check.
-func (s *Server) RecordUpdateCheck(stackID int64, at time.Time, checks []docker.ImageCheck, err error) {
-	if err != nil {
-		s.updateResults.set(stackID, &updateResult{At: at, Error: "The check failed: " + err.Error()})
-		return
-	}
-	s.updateResults.set(stackID, newUpdateResult(at, checks))
-}
-
 // newUpdateResult summarizes checks.
 func newUpdateResult(at time.Time, checks []docker.ImageCheck) *updateResult {
 	res := &updateResult{At: at, Checks: checks}

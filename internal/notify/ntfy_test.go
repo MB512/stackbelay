@@ -7,8 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/MB512/stackbelay/internal/store"
 )
 
 func TestNTFYSend(t *testing.T) {
@@ -28,7 +26,7 @@ func TestNTFYSend(t *testing.T) {
 
 	n := &NTFY{Client: srv.Client()}
 	msg := Message{Title: "❌ Backup failed · immich", Body: "nas01", Priority: PriorityHigh}
-	err := n.Send(context.Background(), Target{ServerURL: srv.URL + "/", Topic: "backups", Auth: store.NotifyAuth{Token: "tk_1"}}, msg)
+	err := n.Send(context.Background(), Target{ServerURL: srv.URL + "/", Topic: "backups", Token: "tk_1"}, msg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,41 +35,12 @@ func TestNTFYSend(t *testing.T) {
 		t.Errorf("request: path %q, auth %q, body %v", gotPath, gotAuth, got)
 	}
 
-	if err := n.Send(context.Background(), Target{ServerURL: srv.URL, Topic: "t", Auth: store.NotifyAuth{User: "u", Password: "p"}}, msg); err != nil {
-		t.Fatal(err)
-	}
-	if gotAuth != "Basic dTpw" {
-		t.Errorf("basic auth: %q", gotAuth)
-	}
 	if err := n.Send(context.Background(), Target{ServerURL: srv.URL, Topic: "t"}, msg); err != nil || gotAuth != "" {
 		t.Errorf("no auth: %q, %v", gotAuth, err)
 	}
 
-	err = n.Send(context.Background(), Target{ServerURL: srv.URL, Topic: "t", Auth: store.NotifyAuth{Token: "wrong"}}, msg)
+	err = n.Send(context.Background(), Target{ServerURL: srv.URL, Topic: "t", Token: "wrong"}, msg)
 	if err == nil || !strings.Contains(err.Error(), "401") || !strings.Contains(err.Error(), "unauthorized") || strings.Contains(err.Error(), "wrong") {
 		t.Errorf("error: %v", err)
-	}
-}
-
-func TestValidateSettings(t *testing.T) {
-	for _, topic := range []string{"backups", "my-host_01"} {
-		if err := ValidateTopic(topic); err != nil {
-			t.Errorf("topic %q: %v", topic, err)
-		}
-	}
-	for _, topic := range []string{"", "a/b", "with space", strings.Repeat("x", 65)} {
-		if ValidateTopic(topic) == nil {
-			t.Errorf("topic %q accepted", topic)
-		}
-	}
-	for _, u := range []string{"https://ntfy.sh", "http://ntfy.lan:8080", "https://example.com/ntfy/"} {
-		if err := ValidateServerURL(u); err != nil {
-			t.Errorf("url %q: %v", u, err)
-		}
-	}
-	for _, u := range []string{"", "ntfy.sh", "ftp://ntfy.sh", "https://user:pw@ntfy.sh", "https://ntfy.sh/?x=1", "https://ntfy.sh/#a"} {
-		if ValidateServerURL(u) == nil {
-			t.Errorf("url %q accepted", u)
-		}
 	}
 }

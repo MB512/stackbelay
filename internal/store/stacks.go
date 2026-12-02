@@ -257,8 +257,7 @@ var ErrStackBusy = errors.New("the stack has a directory or queued or running jo
 
 // ForgetStack resets the record of a stack whose directory is gone (issue
 // #38, "Remove stack" in the UI since issue #54): its permissions,
-// schedules, repository choice, source host, intent (issue #51) and
-// notification mute go. The stack is then removed (Stack.Removed), and a
+// schedules, repository choice, source host and intent (issue #51) go. The stack is then removed (Stack.Removed), and a
 // later "Import stack" of the name starts clean and reuses the record.
 // Job history and audit entries stay with it. It refuses with ErrStackBusy
 // while the stack is present or has a queued or running job; the caller
@@ -284,7 +283,7 @@ func (s *Store) ForgetStack(ctx context.Context, id int64) error {
 		for _, q := range []string{
 			`DELETE FROM permissions WHERE stack_id = ?`,
 			`DELETE FROM schedules WHERE stack_id = ?`,
-			`UPDATE stacks SET repository_id = NULL, source_host = '', backup_intent = 'required', run_intent = 'always', standby_note = '', notify_muted = 0 WHERE id = ?`,
+			`UPDATE stacks SET repository_id = NULL, source_host = '', backup_intent = 'required', run_intent = 'always', standby_note = '' WHERE id = ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, id); err != nil {
 				return err
