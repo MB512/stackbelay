@@ -172,8 +172,28 @@ func TestForgetStackAndReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := s.SetStackNotifyMuted(ctx, web, true); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := s.StackByName(ctx, "web"); st.Removed {
+		t.Fatal("stack with setup counts as removed")
+	}
+
 	if err := s.ForgetStack(ctx, web); err != nil {
 		t.Fatal(err)
+	}
+	if muted, _ := s.MutedStacks(ctx); muted[web] {
+		t.Error("notification mute left")
+	}
+	// Removed (issue #54): found by name, left out of the lists.
+	if st, err := s.StackByName(ctx, "web"); err != nil || !st.Removed {
+		t.Errorf("StackByName after forget: %+v, %v", st, err)
+	}
+	if list, _ := s.ListStacks(ctx); len(list) != 0 {
+		t.Errorf("ListStacks lists the removed stack: %v", list)
+	}
+	if sums, _ := s.StackSummaries(ctx); len(sums) != 0 {
+		t.Errorf("StackSummaries lists the removed stack: %v", sums)
 	}
 	if _, err := s.RepositoryInfoForStack(ctx, web); !errors.Is(err, ErrNotFound) {
 		t.Errorf("repository still chosen: %v", err)
@@ -191,7 +211,7 @@ func TestForgetStackAndReuse(t *testing.T) {
 	if repos, _ := s.ListRepositories(ctx); len(repos) != 1 {
 		t.Errorf("repositories: %v", repos)
 	}
-	if j, err := s.JobByID(ctx, "01AAAAAAAAAAAAAAAAAAAAAAA1"); err != nil || j.StackName != "web" {
+	if j, err := s.JobByID(ctx, "01AAAAAAAAAAAAAAAAAAAAAAA1"); err != nil || j.StackName != "web" || !j.StackRemoved {
 		t.Errorf("job history: %+v, %v", j, err)
 	}
 
@@ -199,7 +219,7 @@ func TestForgetStackAndReuse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.ID != web || st.Present || st.SeenPresent || st.SourceHost != "host-b" {
+	if st.ID != web || st.Present || st.SeenPresent || st.SourceHost != "host-b" || !st.Removed {
 		t.Fatalf("reused record %+v", st)
 	}
 	if err := s.ForgetStack(ctx, 999); !errors.Is(err, ErrNotFound) {

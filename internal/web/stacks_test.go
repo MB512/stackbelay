@@ -417,14 +417,27 @@ func TestBackupsTabWithoutRepositoryShowsDisabledActions(t *testing.T) {
 
 // Stacks whose directory vanished are hidden by default; an imported stack
 // that was never restored stays visible as "not restored yet" (issue #27).
+// A removed stack (vanished, nothing set up, issue #54) is not even listed
+// with "?all=1".
 func TestStackListHidesVanishedStacks(t *testing.T) {
 	e := newEnv(t, true, true)
 	e.setupStacks() // web and db
 	ctx := context.Background()
-	if _, err := e.st.CreateImportedStack(ctx, "cloud", "old-host"); err != nil {
+	if err := e.st.SyncStacks(ctx, []string{"web", "db", "gone"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.st.SyncStacks(ctx, []string{"web"}); err != nil { // db vanished
+	cloud, err := e.st.CreateImportedStack(ctx, "cloud", "old-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setRepo(ctx, e.st, cloud.ID, "/srv/restic/cloud", "pw", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.CreateSchedule(ctx, store.Schedule{StackID: mustStack(t, e, "db").ID, CronExpr: "@daily",
+		Type: jobs.TypeBackup, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SyncStacks(ctx, []string{"web"}); err != nil { // db and gone vanished
 		t.Fatal(err)
 	}
 	e.loginAdmin()
@@ -443,12 +456,16 @@ func TestStackListHidesVanishedStacks(t *testing.T) {
 		!strings.Contains(r.body, `hx-get="/?all=1"`) || !strings.Contains(r.body, `<a href="/">Hide stacks without directory</a>`) {
 		t.Errorf("show all:\n%s", r.body)
 	}
+	if strings.Contains(r.body, `/stacks/gone`) {
+		t.Errorf("removed stack listed:\n%s", r.body)
+	}
 	// The stack page of the imported stack says so, too.
 	if r := e.get("/stacks/cloud/backups"); !strings.Contains(r.body, ">not restored yet</span>") {
 		t.Errorf("stack header of the imported stack:\n%s", r.body)
 	}
 
-	// Everything hidden: the list says so instead of "no stacks".
+	// Everything hidden: the list says so instead of "no stacks". web was
+	// never set up, so it is removed once its directory is gone.
 	if err := e.st.SyncStacks(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +475,7 @@ func TestStackListHidesVanishedStacks(t *testing.T) {
 	if err := e.st.SyncStacks(ctx, nil); err != nil { // ...and gone again
 		t.Fatal(err)
 	}
-	if r := e.get("/"); !strings.Contains(r.body, "3 stacks without directory are hidden.") || strings.Contains(r.body, "No stacks found") {
+	if r := e.get("/"); !strings.Contains(r.body, "2 stacks without directory are hidden.") || strings.Contains(r.body, "No stacks found") {
 		t.Errorf("all hidden:\n%s", r.body)
 	}
 }

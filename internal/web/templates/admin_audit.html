@@ -11,7 +11,7 @@
       <td>{{when .At}}</td>
       <td>{{if .Username}}{{.Username}}{{else if .UserID}}#{{.UserID}}{{else}}<span class="muted">—</span>{{end}}</td>
       <td><code>{{.Action}}</code></td>
-      <td>{{if .StackName}}<a href="/stacks/{{.StackName}}">{{.StackName}}</a>{{else}}<span class="muted">—</span>{{end}}</td>
+      <td>{{if .StackRemoved}}{{.StackName}}{{else if .StackName}}<a href="/stacks/{{.StackName}}">{{.StackName}}</a>{{else}}<span class="muted">—</span>{{end}}</td>
       <td>{{.Detail}}</td>
     </tr>
     {{- end}}

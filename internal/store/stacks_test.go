@@ -22,17 +22,22 @@ func TestSyncStacks(t *testing.T) {
 		{[]string{"web", "db", "new"}, map[string]bool{"db": true, "new": true, "web": true}}, // db is back
 		{nil, map[string]bool{"db": false, "new": false, "web": false}},
 	}
+	// StackByName, not ListStacks: a vanished stack that was never set up
+	// is removed and left out of the list (issue #54), but its record stays.
 	ids := map[string]int64{}
 	for i, step := range steps {
 		if err := s.SyncStacks(ctx, step.discovered); err != nil {
 			t.Fatal(err)
 		}
-		list, err := s.ListStacks(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
 		got := map[string]bool{}
-		for _, st := range list {
+		for _, name := range []string{"web", "db", "new"} {
+			st, err := s.StackByName(ctx, name)
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
 			got[st.Name] = st.Present
 			if id, ok := ids[st.Name]; ok && id != st.ID {
 				t.Errorf("step %d: id of %s changed from %d to %d", i, st.Name, id, st.ID)

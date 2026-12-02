@@ -198,7 +198,9 @@ func (s *Server) loadStack(w http.ResponseWriter, r *http.Request, action auth.A
 		return st, perm, false
 	}
 	st, err := s.Store.StackByName(r.Context(), name)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) || err == nil && st.Removed {
+		// A removed stack (issue #54) keeps its record for the job history
+		// and the audit log, but has no pages any more.
 		s.renderError(w, r, http.StatusNotFound, "Stack not found.")
 		return st, perm, false
 	}

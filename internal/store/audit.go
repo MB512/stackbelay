@@ -18,6 +18,9 @@ type AuditEntry struct {
 	// Username and StackName are filled when reading (empty for 0).
 	Username  string
 	StackName string
+	// StackRemoved: the stack is removed (Stack.Removed, issue #54); its
+	// name is shown without a link. Filled when reading.
+	StackRemoved bool
 }
 
 // AddAudit appends an entry to the audit log.
@@ -54,8 +57,8 @@ func (s *Store) ListAuditBefore(ctx context.Context, before int64, limit int) ([
 // auditColumns and auditFrom select audit entries with user and stack
 // names, for scanAudit.
 const (
-	auditColumns = `a.id, a.at, a.user_id, a.action, a.stack_id, a.detail, u.username, st.name`
-	auditFrom    = ` FROM audit_log a LEFT JOIN users u ON u.id = a.user_id LEFT JOIN stacks st ON st.id = a.stack_id `
+	auditColumns = `a.id, a.at, a.user_id, a.action, a.stack_id, a.detail, u.username, s.name, COALESCE(` + stackRemoved + `, 0)`
+	auditFrom    = ` FROM audit_log a LEFT JOIN users u ON u.id = a.user_id LEFT JOIN stacks s ON s.id = a.stack_id `
 )
 
 // scanAudit reads the rows of a query on auditColumns and closes them.
@@ -67,7 +70,7 @@ func scanAudit(rows *sql.Rows) ([]AuditEntry, error) {
 		var at string
 		var user, stack sql.NullInt64
 		var detail, username, stackName sql.NullString
-		if err := rows.Scan(&e.ID, &at, &user, &e.Action, &stack, &detail, &username, &stackName); err != nil {
+		if err := rows.Scan(&e.ID, &at, &user, &e.Action, &stack, &detail, &username, &stackName, &e.StackRemoved); err != nil {
 			return nil, fmt.Errorf("listing audit log: %w", err)
 		}
 		var err error

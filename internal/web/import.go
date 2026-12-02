@@ -55,8 +55,9 @@ type importCandidate struct {
 	// Taken explains why the name cannot be imported ("" if it can): a
 	// stack of that name exists in the database or on disk.
 	Taken string
-	// Existing: a stack record of that name exists; the page links to its
-	// Settings tab (restore it there, or forget it, issue #38).
+	// Existing: a stack record of that name exists. If Taken, the page
+	// links to its Settings tab (restore it there, or remove it, issue
+	// #38); otherwise the stack is removed and the import reuses its record.
 	Existing bool
 }
 
@@ -276,7 +277,7 @@ func (s *Server) importCandidates(ctx context.Context, snaps []restic.Snapshot) 
 
 // nameTaken explains why a stack of that name cannot be imported, or "".
 // existing reports a stack record of that name. A record without
-// directory and without its old setup (forgotten, see store.StackReusable)
+// directory and without its old setup (removed, see store.StackReusable)
 // does not block the name: the import reuses it.
 func (s *Server) nameTaken(ctx context.Context, name string) (msg string, existing bool, err error) {
 	st, err := s.Store.StackByName(ctx, name)
@@ -287,7 +288,7 @@ func (s *Server) nameTaken(ctx context.Context, name string) (msg string, existi
 			return "", true, err
 		}
 		if !reusable {
-			return "a stack of this name exists: restore it from its Backups tab, or forget it on its Settings tab", true, nil
+			return "a stack of this name exists: restore it from its Backups tab, or remove it on its Settings tab", true, nil
 		}
 		existing = true
 	case !errors.Is(err, store.ErrNotFound):
@@ -313,9 +314,11 @@ func (s *Server) pathExists(name string) bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
-// forgetStack resets the record of a stack whose directory is gone (admin
-// only, issue #38): permissions, schedules, repository choice and source
-// host go, so an import of the name starts clean.
+// forgetStack removes a stack whose directory is gone ("Remove stack",
+// admin only, issue #38, #54): store.ForgetStack resets its record, so the
+// stack disappears from all lists and its pages answer 404; an import of
+// the name starts clean. Route and audit action keep the old name "forget"
+// so old audit entries still match.
 func (s *Server) forgetStack(w http.ResponseWriter, r *http.Request) {
 	st, _, ok := s.loadStack(w, r, auth.ActionView)
 	if !ok {
@@ -324,7 +327,7 @@ func (s *Server) forgetStack(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if st.Present || s.pathExists(st.Name) {
 		s.renderSettings(w, r, st, settingsView{Status: http.StatusConflict,
-			Error: "The stack directory exists: only a stack whose directory is gone can be forgotten."})
+			Error: "The stack directory exists: only a stack whose directory is gone can be removed."})
 		return
 	}
 	err := s.Store.ForgetStack(ctx, st.ID)
@@ -334,13 +337,13 @@ func (s *Server) forgetStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		s.internalError(w, r, "forgetting stack", err)
+		s.internalError(w, r, "removing stack", err)
 		return
 	}
 	s.audit(r, store.AuditEntry{UserID: authFrom(ctx).User.ID, Action: "stack.forget", StackID: st.ID,
-		Detail: "permissions, schedules, repository choice and source host removed"})
-	st.SourceHost = ""
-	s.renderSettings(w, r, st, settingsView{Info: "The stack's setup is forgotten. Import stack can import this name again."})
+		Detail: "stack removed: permissions, schedules, repository choice and source host"})
+	// The stack has no pages any more; back to the stack list.
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 // confirmImport is step 2: save the new repository (if step 1 entered

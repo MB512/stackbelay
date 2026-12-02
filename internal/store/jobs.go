@@ -83,21 +83,25 @@ type JobResult struct {
 // Job is a backup or restore job. State follows jobs.State: queued ->
 // running -> succeeded | failed | cancelled.
 type Job struct {
-	ID          string
-	StackID     int64  // 0 for a host job (jobs.Type.Host)
-	StackName   string // filled when reading; "" for a host job
-	Type        jobs.Type
-	Trigger     string
-	RequestedBy int64  // 0 for scheduled jobs
-	Requester   string // username, filled when reading
-	State       jobs.State
-	Options     JobOptions
-	Snapshot    string // backup: final snapshot; restore: restored snapshot
-	Error       string
-	Result      JobResult
-	QueuedAt    time.Time
-	StartedAt   time.Time // zero until running
-	FinishedAt  time.Time // zero until final
+	ID        string
+	StackID   int64  // 0 for a host job (jobs.Type.Host)
+	StackName string // filled when reading; "" for a host job
+	// StackRemoved: the stack is removed (Stack.Removed, issue #54); its
+	// pages are gone, so its name is shown without a link. Filled when
+	// reading.
+	StackRemoved bool
+	Type         jobs.Type
+	Trigger      string
+	RequestedBy  int64  // 0 for scheduled jobs
+	Requester    string // username, filled when reading
+	State        jobs.State
+	Options      JobOptions
+	Snapshot     string // backup: final snapshot; restore: restored snapshot
+	Error        string
+	Result       JobResult
+	QueuedAt     time.Time
+	StartedAt    time.Time // zero until running
+	FinishedAt   time.Time // zero until final
 	// ComposeContent is the new compose file of a compose-apply job. Only
 	// written by CreateJob; reading it needs JobComposeContent.
 	ComposeContent []byte
@@ -162,7 +166,7 @@ func (s *Store) JobComposeContent(ctx context.Context, jobID string) ([]byte, er
 
 const jobColumns = `j.id, j.stack_id, COALESCE(s.name, ''), j.type, j.trigger, j.requested_by, COALESCE(u.username, ''), j.state,
 	j.options, COALESCE(j.snapshot_id, ''), COALESCE(j.error, ''), j.result, j.queued_at,
-	COALESCE(j.started_at, ''), COALESCE(j.finished_at, '')`
+	COALESCE(j.started_at, ''), COALESCE(j.finished_at, ''), COALESCE(` + stackRemoved + `, 0)`
 
 const jobFrom = ` FROM jobs j LEFT JOIN stacks s ON s.id = j.stack_id LEFT JOIN users u ON u.id = j.requested_by `
 
@@ -171,7 +175,7 @@ func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	var stackID, requestedBy sql.NullInt64
 	var opts, result, queued, started, finished string
 	if err := row.Scan(&j.ID, &stackID, &j.StackName, &j.Type, &j.Trigger, &requestedBy, &j.Requester, &j.State,
-		&opts, &j.Snapshot, &j.Error, &result, &queued, &started, &finished); err != nil {
+		&opts, &j.Snapshot, &j.Error, &result, &queued, &started, &finished, &j.StackRemoved); err != nil {
 		return Job{}, err
 	}
 	j.StackID, j.RequestedBy = stackID.Int64, requestedBy.Int64

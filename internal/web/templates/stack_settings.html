@@ -200,14 +200,14 @@
 
 {{- if .Forgettable}}
 <section>
-  <h2>Forget stack</h2>
+  <h2>Remove stack</h2>
   <form method="post" action="/stacks/{{.Stack.Name}}/forget" class="card wide"
-        data-confirm="Forget the setup of {{.Stack.Name}}? Its permissions, schedules and repository choice are removed.">
+        data-confirm="Remove {{.Stack.Name}}? Its permissions, schedules and repository choice are deleted and it disappears from all lists. Job history and snapshots stay.">
     <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-    <p class="hint">The directory of this stack is gone. Forgetting it removes its permissions, schedules, repository
-      choice and source host, so a stack of the same name can be imported cleanly later (Import stack then reuses this
-      record). The job history and the audit log stay; the repository and its backups are not touched.</p>
-    <div><button type="submit" class="secondary">Forget stack</button></div>
+    <p class="hint">The directory of this stack is gone. Removing it deletes its permissions, schedules, repository
+      choice and source host, and the stack disappears from all lists. The job history and the audit log keep its name.
+      The repository and its snapshots are not touched: Import stack can restore the stack from them later.</p>
+    <div><button type="submit" class="danger">Remove stack</button></div>
   </form>
 </section>
 {{- end}}

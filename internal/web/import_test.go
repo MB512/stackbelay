@@ -214,9 +214,11 @@ func TestImportFromConfiguredRepository(t *testing.T) {
 	}
 }
 
-// A stack whose directory is gone can be forgotten on its Settings tab;
-// Import stack then reuses its record (issue #38).
-func TestForgetStackThenImport(t *testing.T) {
+// A stack whose directory is gone can be removed on its Settings tab
+// (issue #38, #54): it disappears, its pages answer 404, job history and
+// audit log show its name without a link, and Import stack reuses its
+// record.
+func TestRemoveStackThenImport(t *testing.T) {
 	t0 := time.Date(2026, 11, 13, 3, 0, 0, 0, time.UTC)
 	lister := &fakeRepoLister{snaps: []restic.Snapshot{
 		{ID: "a1", ShortID: "a1", Time: t0, Hostname: "host-a", Paths: []string{"/home/docker/old"}},
@@ -238,43 +240,62 @@ func TestForgetStackThenImport(t *testing.T) {
 	if _, err := e.st.CreateSchedule(ctx, store.Schedule{StackID: old.ID, CronExpr: "@daily", Type: jobs.TypeBackup, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
+	const jobID = "01AAAAAAAAAAAAAAAAAAAAAAA1"
+	if err := e.st.ImportJob(ctx, store.Job{ID: jobID, StackID: old.ID, Type: jobs.TypeBackup, Trigger: store.TriggerSchedule,
+		State: jobs.StateSucceeded, QueuedAt: t0, StartedAt: t0, FinishedAt: t0}, ""); err != nil {
+		t.Fatal(err)
+	}
 	e.loginAdmin()
 	token := e.csrf("/admin/import")
 
 	// The import refuses the name and links to the stack.
 	r := e.post("/admin/import", url.Values{"csrf_token": {token}, "repository": {strconv.FormatInt(repo, 10)}})
-	if !strings.Contains(r.body, "forget it on its Settings tab") || !strings.Contains(r.body, `<a href="/stacks/old/settings">Settings</a>`) ||
+	if !strings.Contains(r.body, "remove it on its Settings tab") || !strings.Contains(r.body, `<a href="/stacks/old/settings">Settings</a>`) ||
 		!strings.Contains(r.body, `aria-label="Import old from host-a" disabled required`) {
 		t.Fatalf("import of a stack with old setup:\n%s", r.body)
 	}
 
-	// Only a stack without directory can be forgotten.
-	if r := e.get("/stacks/web/settings"); strings.Contains(r.body, "Forget stack") {
-		t.Fatal("forget offered for a present stack")
+	// Only a stack without directory can be removed.
+	if r := e.get("/stacks/web/settings"); strings.Contains(r.body, "Remove stack") {
+		t.Fatal("remove offered for a present stack")
 	}
 	expect(t, e.post("/stacks/web/forget", url.Values{"csrf_token": {token}}), http.StatusConflict, "")
-	if r := e.get("/stacks/old/settings"); !strings.Contains(r.body, `action="/stacks/old/forget"`) {
-		t.Fatalf("forget not offered:\n%s", r.body)
+	if r := e.get("/stacks/old/settings"); !strings.Contains(r.body, `action="/stacks/old/forget"`) ||
+		!strings.Contains(r.body, `<button type="submit" class="danger">Remove stack</button>`) {
+		t.Fatalf("remove not offered:\n%s", r.body)
 	}
-	r = e.post("/stacks/old/forget", url.Values{"csrf_token": {token}})
-	expect(t, r, http.StatusOK, "")
-	if !strings.Contains(r.body, "Import stack can import this name again.") {
-		t.Fatalf("after forget:\n%s", r.body)
+	if r := e.get("/admin/jobs"); !strings.Contains(r.body, `<a href="/stacks/old">old</a>`) {
+		t.Fatalf("job list before removal:\n%s", r.body)
 	}
+	expect(t, e.post("/stacks/old/forget", url.Values{"csrf_token": {token}}), http.StatusSeeOther, "/")
 	if auditActions(t, e.st)["stack.forget"] != 1 {
-		t.Error("forget not audited")
+		t.Error("removal not audited")
+	}
+
+	// Gone from the lists and its pages; history keeps the name, unlinked.
+	if r := e.get("/?all=1"); strings.Contains(r.body, "/stacks/old") {
+		t.Errorf("removed stack in the stack list:\n%s", r.body)
+	}
+	for _, path := range []string{"/stacks/old", "/stacks/old/settings", "/stacks/old/backups"} {
+		expect(t, e.get(path), http.StatusNotFound, "")
+	}
+	for _, path := range []string{"/admin/jobs", "/jobs/" + jobID, "/admin/audit"} {
+		r := e.get(path)
+		if strings.Contains(r.body, `href="/stacks/old"`) || !strings.Contains(r.body, "old") {
+			t.Errorf("%s links the removed stack or lost its name:\n%s", path, r.body)
+		}
 	}
 
 	// Now the import offers it and reuses the record.
 	r = e.post("/admin/import", url.Values{"csrf_token": {token}, "repository": {strconv.FormatInt(repo, 10)}})
 	m := importToken.FindStringSubmatch(r.body)
-	if m == nil || !strings.Contains(r.body, "reuses the forgotten record") {
-		t.Fatalf("import after forget:\n%s", r.body)
+	if m == nil || !strings.Contains(r.body, "reuses the record of the removed stack") {
+		t.Fatalf("import after removal:\n%s", r.body)
 	}
 	expect(t, e.post("/admin/import/confirm", url.Values{"csrf_token": {token}, "token": {m[1]}, "choice": {"0"}}),
 		http.StatusSeeOther, "/stacks/old/backups")
 	st, err := e.st.StackByName(ctx, "old")
-	if err != nil || st.ID != old.ID || st.SourceHost != "host-a" || st.SeenPresent {
+	if err != nil || st.ID != old.ID || st.SourceHost != "host-a" || st.SeenPresent || st.Removed {
 		t.Fatalf("reused record %+v, %v", st, err)
 	}
 	if scheds, _ := e.st.ListSchedules(ctx, old.ID); len(scheds) != 0 {

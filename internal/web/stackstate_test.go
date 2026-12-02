@@ -166,6 +166,11 @@ func TestStackStateCell(t *testing.T) {
 
 	// A missing directory needs no request: the list shows it directly
 	// (with "show all": a vanished stack is hidden by default, issue #27).
+	// db has a schedule, so it is not removed (issue #54).
+	if _, err := e.st.CreateSchedule(ctx, store.Schedule{StackID: mustStack(t, e, "db").ID, CronExpr: "@daily",
+		Type: jobs.TypeBackup, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
 	if err := e.st.SyncStacks(ctx, []string{"web"}); err != nil {
 		t.Fatal(err)
 	}

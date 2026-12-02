@@ -5,7 +5,7 @@
 :root {
   color-scheme: light dark;
   --fg: #1d2127; --muted: #5d6673; --bg: #f6f7f9; --card: #fff; --input: #fff;
-  --accent: #2357d9; --on-accent: #fff; --error: #b3261e; --warn: #8a5a00; --border: #d9dde3;
+  --accent: #2357d9; --on-accent: #fff; --error: #b3261e; --on-error: #fff; --warn: #8a5a00; --border: #d9dde3;
   --ok-bg: #dcefe0; --ok-fg: #1d6b2f; --warn-bg: #fbecc8; --err-bg: #f9dedc; --run-bg: #dbe5fb;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--fg); background: var(--bg);
@@ -13,7 +13,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --fg: #e3e7ed; --muted: #9aa4b2; --bg: #14171c; --card: #1c2027; --input: #12151a;
-    --accent: #7ea4ff; --on-accent: #0d1424; --error: #f28b82; --warn: #e8b44c; --border: #343a44;
+    --accent: #7ea4ff; --on-accent: #0d1424; --error: #f28b82; --on-error: #2b0b09; --warn: #e8b44c; --border: #343a44;
     --ok-bg: #1f3a27; --ok-fg: #8fd6a2; --warn-bg: #3d3216; --err-bg: #47201d; --run-bg: #1d2b4a;
   }
 }
@@ -68,6 +68,7 @@ tr.missing td { color: var(--muted); }
 .badge.warn { background: var(--warn-bg); color: var(--warn); }
 .muted { color: var(--muted); }
 button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--border); }
+button.danger { background: var(--error); color: var(--on-error); border-color: var(--error); }
 form.inline { display: flex; gap: .8rem; align-items: center; }
 td.actions form.inline { display: inline-flex; margin-right: .4rem; }
 .actions-row { display: flex; gap: .8rem 1.6rem; flex-wrap: wrap; align-items: center; }

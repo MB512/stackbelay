@@ -231,6 +231,11 @@ CREATE TABLE stack_health (               -- migration 0021 (issue #49): the sta
   not present, no repository, permissions, schedules, queued or running
   jobs; the state `ForgetStack` leaves, issue #38), the import reuses it
   instead of failing with `ErrConflict`.
+- Removed stacks (issue #54): a record in that same state is "removed"
+  (`Stack.Removed`, SQL condition `stackRemoved` in `store/stacks.go`,
+  computed, no column). `ListStacks` and `StackSummaries` leave it out;
+  `StackByName` still finds it (the import and the 404 check need it).
+  Stack records are still never deleted.
 - Every running job counts against the limit of running jobs
   (`STACKBELAY_MAX_JOBS`, issue #36). Downtime
   slots are not in the database but in the job directories (see

@@ -30,6 +30,11 @@ type Stack struct {
 	Backup      BackupIntent
 	Run         RunIntent
 	StandbyNote string
+	// Removed: an admin removed the stack ("Remove stack", ForgetStack), or
+	// it vanished without ever being set up here (issue #54). See
+	// stackRemoved. Such a stack is left out of all stack lists and its
+	// pages answer 404; job history and audit log keep its name.
+	Removed bool
 }
 
 // BackupIntent says whether a stack is expected to be backed up (issue #51).
@@ -66,13 +71,27 @@ func (st Stack) OnDemand() bool { return st.Run == RunOnDemand }
 // Standby reports whether the stack is here but not live yet.
 func (st Stack) Standby() bool { return st.Run == RunStandby }
 
+// stackRemoved is an SQL condition on the stacks row s: the state
+// ForgetStack leaves (issue #38, #54). No directory, no repository, no
+// permissions, no schedules and no queued or running job. A stack that
+// vanished without ever being set up here is in this state too: nothing
+// of it is worth showing. The record stays for job history and audit log,
+// and an import of the name reuses it (StackReusable). It is NULL for a
+// missing row (host jobs), so callers wrap it in COALESCE where needed.
+const stackRemoved = `(s.present = 0 AND s.repository_id IS NULL
+	AND NOT EXISTS (SELECT 1 FROM permissions rp WHERE rp.stack_id = s.id)
+	AND NOT EXISTS (SELECT 1 FROM schedules rs WHERE rs.stack_id = s.id)
+	AND NOT EXISTS (SELECT 1 FROM jobs rj WHERE rj.stack_id = s.id AND rj.state IN ('` +
+	string(jobs.StateQueued) + `', '` + string(jobs.StateRunning) + `')))`
+
 // stackColumns are the columns of a Stack, in the order of scanStack's
 // arguments (table alias s).
-const stackColumns = `s.id, s.name, s.present, s.seen_present, s.source_host, s.backup_intent, s.run_intent, s.standby_note`
+const stackColumns = `s.id, s.name, s.present, s.seen_present, s.source_host, s.backup_intent, s.run_intent, s.standby_note, ` +
+	stackRemoved
 
 // stackFields returns the scan targets of stackColumns.
 func stackFields(st *Stack) []any {
-	return []any{&st.ID, &st.Name, &st.Present, &st.SeenPresent, &st.SourceHost, &st.Backup, &st.Run, &st.StandbyNote}
+	return []any{&st.ID, &st.Name, &st.Present, &st.SeenPresent, &st.SourceHost, &st.Backup, &st.Run, &st.StandbyNote, &st.Removed}
 }
 
 // SyncStacks mirrors the result of a discovery run: discovered names are
@@ -95,9 +114,10 @@ func (s *Store) SyncStacks(ctx context.Context, discovered []string) error {
 	})
 }
 
-// ListStacks returns all stacks ordered by name.
+// ListStacks returns all stacks ordered by name, except removed ones
+// (Stack.Removed).
 func (s *Store) ListStacks(ctx context.Context) ([]Stack, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+stackColumns+` FROM stacks s ORDER BY s.name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+stackColumns+` FROM stacks s WHERE NOT `+stackRemoved+` ORDER BY s.name`)
 	if err != nil {
 		return nil, fmt.Errorf("listing stacks: %w", err)
 	}
@@ -134,7 +154,7 @@ type StackSummary struct {
 }
 
 // StackSummaries returns all stacks with their overview data, ordered by
-// name.
+// name, except removed ones (Stack.Removed).
 func (s *Store) StackSummaries(ctx context.Context) ([]StackSummary, error) {
 	lastBackup, err := s.latestJobs(ctx, jobs.TypeBackup)
 	if err != nil {
@@ -157,6 +177,7 @@ func (s *Store) StackSummaries(ctx context.Context) ([]StackSummary, error) {
 		`SELECT `+stackColumns+`, r.id IS NOT NULL, COALESCE(r.name, '')
 		 FROM stacks s
 		 LEFT JOIN repositories r ON r.id = s.repository_id
+		 WHERE NOT `+stackRemoved+`
 		 ORDER BY s.name`)
 	if err != nil {
 		return nil, fmt.Errorf("listing stacks: %w", err)
@@ -176,7 +197,8 @@ func (s *Store) StackSummaries(ctx context.Context) ([]StackSummary, error) {
 	return out, rows.Err()
 }
 
-// StackByName returns the stack with the given name or ErrNotFound.
+// StackByName returns the stack with the given name or ErrNotFound. It
+// also finds a removed stack (Stack.Removed): the import reuses its record.
 func (s *Store) StackByName(ctx context.Context, name string) (Stack, error) {
 	var st Stack
 	err := s.db.QueryRowContext(ctx,
@@ -234,11 +256,13 @@ func (s *Store) CreateImportedStack(ctx context.Context, name, sourceHost string
 var ErrStackBusy = errors.New("the stack has a directory or queued or running jobs")
 
 // ForgetStack resets the record of a stack whose directory is gone (issue
-// #38): its permissions, schedules, repository choice, source host and
-// intent (issue #51) go, so a later "Import stack" of the name starts
-// clean and reuses the record. Job history and audit entries stay with it. It refuses with
-// ErrStackBusy while the stack is present or has a queued or running job;
-// the caller checks the disk as well.
+// #38, "Remove stack" in the UI since issue #54): its permissions,
+// schedules, repository choice, source host, intent (issue #51) and
+// notification mute go. The stack is then removed (Stack.Removed), and a
+// later "Import stack" of the name starts clean and reuses the record.
+// Job history and audit entries stay with it. It refuses with ErrStackBusy
+// while the stack is present or has a queued or running job; the caller
+// checks the disk as well.
 func (s *Store) ForgetStack(ctx context.Context, id int64) error {
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		var present bool
@@ -260,7 +284,7 @@ func (s *Store) ForgetStack(ctx context.Context, id int64) error {
 		for _, q := range []string{
 			`DELETE FROM permissions WHERE stack_id = ?`,
 			`DELETE FROM schedules WHERE stack_id = ?`,
-			`UPDATE stacks SET repository_id = NULL, source_host = '', backup_intent = 'required', run_intent = 'always', standby_note = '' WHERE id = ?`,
+			`UPDATE stacks SET repository_id = NULL, source_host = '', backup_intent = 'required', run_intent = 'always', standby_note = '', notify_muted = 0 WHERE id = ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, id); err != nil {
 				return err
@@ -290,11 +314,7 @@ func stackReusable(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, id int64) (bool, error) {
 	var ok bool
-	err := q.QueryRowContext(ctx, `SELECT present = 0 AND repository_id IS NULL
-		   AND NOT EXISTS (SELECT 1 FROM permissions WHERE stack_id = ?1)
-		   AND NOT EXISTS (SELECT 1 FROM schedules WHERE stack_id = ?1)
-		   AND NOT EXISTS (SELECT 1 FROM jobs WHERE stack_id = ?1 AND state IN (?2, ?3))
-		 FROM stacks WHERE id = ?1`, id, jobs.StateQueued, jobs.StateRunning).Scan(&ok)
+	err := q.QueryRowContext(ctx, `SELECT `+stackRemoved+` FROM stacks s WHERE s.id = ?`, id).Scan(&ok)
 	return ok, err
 }
 
