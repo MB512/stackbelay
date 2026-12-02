@@ -200,6 +200,13 @@ func run(ctx context.Context, getenv func(string) string, readFile func(string) 
 		log.Info("notifications of failed jobs on", "server", cfg.NtfyServer)
 	}
 	go notifier.Run(ctx)
+	// Heartbeat (issue #57): GET of a dead man's switch URL once a minute
+	// while the database answers. The URL is a secret, so it is not logged.
+	if cfg.HeartbeatURL != "" {
+		hb := &heartbeat{URL: cfg.HeartbeatURL, Check: st.Ping, Logger: log}
+		log.Info("heartbeat on", "interval", heartbeatInterval.String())
+		go hb.run(ctx, heartbeatInterval)
+	}
 
 	select {
 	case err := <-serveErr:

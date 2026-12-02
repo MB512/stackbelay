@@ -70,6 +70,10 @@ type Manager struct {
 	// URL, e.g. https://ntfy.sh/my-topic); empty: notifications are off.
 	// NtfyToken (STACKBELAY_NTFY_TOKEN) is an optional ntfy access token.
 	NtfyServer, NtfyTopic, NtfyToken string
+	// HeartbeatURL is requested with GET once a minute while the manager
+	// works (STACKBELAY_HEARTBEAT_URL, issue #57), e.g. a Healthchecks.io
+	// ping URL; empty: off. It is a secret (never logged).
+	HeartbeatURL string
 	// BackupMaxAge: a stack whose last consistent backup is older needs
 	// attention on the overview (STACKBELAY_BACKUP_MAX_AGE, default 48h).
 	BackupMaxAge time.Duration
@@ -164,6 +168,14 @@ func LoadManager(getenv func(string) string, readFile func(string) ([]byte, erro
 	} else if c.NtfyToken != "" {
 		errs = append(errs, errors.New("STACKBELAY_NTFY_TOKEN is set but STACKBELAY_NTFY_URL is not"))
 	}
+	if v := getenv("STACKBELAY_HEARTBEAT_URL"); v != "" {
+		if err := checkHeartbeatURL(v); err != nil {
+			// The error never repeats the URL: it holds the secret.
+			errs = append(errs, fmt.Errorf("STACKBELAY_HEARTBEAT_URL: %w", err))
+		} else {
+			c.HeartbeatURL = v
+		}
+	}
 	if v := getenv("STACKBELAY_ENABLE_SHELL"); v != "" {
 		b, err := strconv.ParseBool(v)
 		if err != nil {
@@ -241,6 +253,19 @@ func splitNtfyURL(raw string) (server, topic string, err error) {
 	}
 	u.Path = path[:i]
 	return u.String(), topic, nil
+}
+
+// checkHeartbeatURL accepts an http(s) URL without user info. A query is
+// allowed (e.g. Uptime Kuma's "?status=up").
+func checkHeartbeatURL(raw string) error {
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https"):
+		return errors.New("must be an http:// or https:// URL, e.g. https://hc-ping.com/<uuid>")
+	case u.User != nil:
+		return errors.New("must not contain user:password@")
+	}
+	return nil
 }
 
 // smallCount reads a whole number from 1 to 32; def if unset.

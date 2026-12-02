@@ -171,3 +171,27 @@ func TestLoadManagerBackupMaxAge(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadManagerHeartbeat(t *testing.T) {
+	tests := []struct{ url, want, err string }{
+		{"", "", ""},
+		{"https://hc-ping.com/0b1c-uuid", "https://hc-ping.com/0b1c-uuid", ""},
+		{"http://kuma:3001/api/push/abc?status=up&msg=OK", "http://kuma:3001/api/push/abc?status=up&msg=OK", ""},
+		{"hc-ping.com/x", "", "http:// or https://"},
+		{"ftp://hc-ping.com/x", "", "http:// or https://"},
+		{"https://u:secret@hc-ping.com/x", "", "user:password"},
+	}
+	for _, tt := range tests {
+		c, err := LoadManager(lookup(map[string]string{"STACKS_ROOT": "/home/docker", "STACKBELAY_HOSTNAME": "h",
+			"STACKBELAY_HEARTBEAT_URL": tt.url}), noFiles)
+		if tt.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.err) || strings.Contains(err.Error(), "secret") {
+				t.Errorf("%q: error %v, want %q without the URL", tt.url, err, tt.err)
+			}
+			continue
+		}
+		if err != nil || c.HeartbeatURL != tt.want {
+			t.Errorf("%q: %q, %v", tt.url, c.HeartbeatURL, err)
+		}
+	}
+}
