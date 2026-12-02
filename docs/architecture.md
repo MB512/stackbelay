@@ -52,6 +52,9 @@ Environment variables only.
 | `STACKBELAY_JOB_LOG_RETENTION` | job directories of jobs finished longer ago are deleted (at least `24h`), default `2160h`, `0` = keep |
 | `STACKBELAY_CLEANUP_IMAGE_MIN_AGE` | host cleanup keeps younger dangling images, whole hours, default `168h` |
 | `STACKBELAY_ENABLE_SHELL` | admin-only container shells, default `false`, see "Container shell" |
+| `STACKBELAY_NTFY_URL` | ntfy topic URL for notifications of failed jobs (e.g. `https://ntfy.sh/my-topic`); unset: off, see "Notifications" |
+| `STACKBELAY_NTFY_TOKEN` | optional ntfy access token |
+| `STACKBELAY_BACKUP_MAX_AGE` | overview: a last consistent backup older than this needs attention (at least `1h`), default `48h` |
 | `STACKBELAY_LOG_LEVEL` | `debug`, `info`, `warn`, `error` |
 | `TZ` | zone of cron schedules and of all times in the UI; the zone database is built in; an unknown zone is an error |
 
@@ -88,7 +91,7 @@ through the raw socket cannot be started again. Use Docker Engine.
 
 ### Secret key
 
-The key encrypts repository and ntfy credentials in the database
+The key encrypts repository credentials in the database
 (AES-256-GCM, `internal/secrets`). Sources, in this order:
 
 1. `STACKBELAY_SECRET_KEY` (base64) or `STACKBELAY_SECRET_KEY_FILE` (path).
@@ -435,8 +438,7 @@ repository (issue #1).
 nothing exists at the stack's path, its Settings tab offers **Remove
 stack** (admin, `POST /stacks/{name}/forget`, audit `stack.forget`; the
 route and action keep the early name). `store.ForgetStack` deletes
-permissions and schedules and resets repository, source host, intent and
-notification mute; it refuses while the stack is present or has a queued
+permissions and schedules and resets repository, source host and intent; it refuses while the stack is present or has a queued
 or running job. A record in that state is **removed** (`Stack.Removed`,
 SQL condition `stackRemoved`: no directory, repository, permissions,
 schedules, queued or running jobs). A vanished stack that was never set up
@@ -702,7 +704,7 @@ fragment instead of a redirect.
 | `GET /stacks/{name}/shell`, `/shell/ws` | admin, opt-in | container shell |
 | `GET/POST /stacks/{name}/compose` | admin | compose editor, apply |
 | `GET /stacks/{name}/settings` | admin | Settings tab |
-| `POST /stacks/{name}/repository`, `/permissions`, `/source-host`, `/intent`, `/notify-muted` | admin | stack settings |
+| `POST /stacks/{name}/repository`, `/permissions`, `/source-host`, `/intent` | admin | stack settings |
 | `POST /stacks/{name}/forget` | admin | Remove stack |
 | `POST /stacks/{name}/schedules`, `/schedules/enabled`, `/schedules/{id}/enabled`, `/schedules/{id}/delete` | admin | schedules |
 | `GET/POST /admin/users`, `POST /admin/users/{id}`, `/admin/users/{id}/password` | admin | users |
@@ -710,8 +712,6 @@ fragment instead of a redirect.
 | `GET /admin/host`, `POST /admin/host/cleanup`, `/admin/host/schedules...` | admin | host cleanup and its schedules |
 | `GET/POST /admin/repositories`, `/admin/repositories/{id}`, `POST .../init`, `.../delete` | admin | repositories |
 | `GET/POST /admin/import`, `POST /admin/import/confirm` | admin | Import stack |
-| `GET/POST /admin/notifications`, `POST /admin/notifications/test` | admin | notifications |
-| `POST /account/notify-mute` | admin | admin mute |
 | `GET /admin/audit` | admin | audit log, 100 per page, `?before=<id>` |
 
 Every state-changing route checks auth, the right, the CSRF token and
@@ -720,9 +720,20 @@ writes an audit entry (see `docs/security.md`).
 ### Overview
 
 The start page shows **needs attention** (loaded lazily,
-`notify.BuildAttention`, the same rules as the summary, see "Summary") for
-the present stacks the user may view, each item linked to where it is
-fixed, plus the stacks in standby. Below it the **stack list**: per stack
+`buildAttentionItems` in `web/attention.go`) for the present stacks the
+user may view, each item linked to where it is fixed:
+
+- restore incomplete;
+- no repository; newest backup failed; no enabled backup schedule; never
+  backed up; last consistent backup older than `STACKBELAY_BACKUP_MAX_AGE`
+  (default 48h);
+- degraded, or stopped unless its newest stop/start job stopped it
+  (`store.StoppedOnPurpose`); stacks with a running job are not inspected;
+- updates available (from the last update check per stack, in memory);
+  "Check now" checks every running stack the user may update.
+
+The stack's intent drops what is intended (see "Stack intent"); stacks in
+standby are listed separately with their notes. Below it the **stack list**: per stack
 the state, the backup group (next scheduled run, repository, last
 consistent snapshot, or the newer failed/running backup) and the update
 group (next run, last check, last update that changed an image). Times are
@@ -748,21 +759,33 @@ a time):
 | legacy (compose v1) | containers from docker-compose v1, see "Stack discovery" |
 | unknown | reading the state failed |
 
+### Stack intent
+
+Per stack on the Settings tab (issue #51, audit `stack.intent`):
+
+- **Backup**: *required* (default) or *not needed* (no repository,
+  schedule or recent backup expected; a failed backup is still reported).
+- **Runs**: *always* (default); *on demand* (stopped is normal; no
+  schedule or recent backup expected, only a backup at all); *standby*
+  (nothing reported, listed with its note).
+
+A disabled schedule is not an intent ("no backup schedule" stays as a
+reminder). Notifications of failed jobs are not affected.
+
 ### Stack pages
 
 Tabs, each shown only with the right and checked again by its handler:
 **Status** (view; containers with state, health, image and update check
 result, recent jobs, actions per right, per container links to its logs
 and the shell), **Backups** (view), **Logs** (logs), **Compose** and
-**Settings** (admin; repository, source host, intent, notification mute,
-schedules, permissions, Remove stack). The update and restore pages have no
+**Settings** (admin; repository, source host, intent, schedules,
+permissions, Remove stack). The update and restore pages have no
 tab.
 
 ### Admin pages
 
 Users, Jobs (running and queued jobs of all stacks, the 50 newest),
-Repositories, Notifications, Import stack, Host (host cleanup) and Audit
-log.
+Repositories, Import stack, Host (host cleanup) and Audit log.
 
 ## Container logs
 
@@ -812,93 +835,32 @@ setting the links and routes do not exist.
 
 ## Notifications
 
-Push messages through [ntfy](https://ntfy.sh). Admins configure server,
-topic, optional auth (stored encrypted) and which events to send on the
-Notifications page; off while the topic is empty.
+Push messages through [ntfy](https://ntfy.sh) for **failed jobs** only
+(issues #47, #56), configured by `STACKBELAY_NTFY_URL` (the topic's URL)
+and `STACKBELAY_NTFY_TOKEN`; off without a URL. `manager notify-test`
+sends a test message. A manager that is down sends nothing: watch
+`/healthz` from outside.
 
 **Outbox.** `store.FinishJob` (and `ImportJob`) writes a `notify_events`
-row in the job's transaction. The notifier goroutine reads it every 10 s
-and deletes what does not become a message, so messages survive a restart
-(e.g. the manager's own backup).
+row in the job's transaction. The notifier goroutine (`notify.Notifier`)
+reads it every 10 s and deletes what does not become a message, so a
+failure survives a restart (e.g. during the manager's own backup).
 
-**Events** (`notify.Classify`): job type x failed/succeeded, plus *rolled
-back* and *stack left down* (a failed job left services down that ran
-before it, `result.services_down`). Cancelled jobs and updates without
-change send nothing. Defaults: failures, rollbacks and left-down on,
-successes off. Priority: left-down *urgent*, failures and rollbacks *high*.
+**Kinds** (`notify.Classify`): every failed job; *stack left down* (it
+left services down that ran before it, `result.services_down`, priority
+*urgent*) and *rolled back* (update or compose change) are named as such.
+Succeeded and cancelled jobs send nothing.
 
-**Grouping.** The notifier waits until 60 s pass without a new event (at
-most 5 min), then sends one message: detailed for one event, one line per
-event for several, cut below ntfy's 4 KB.
+**Grouping.** The notifier waits until 60 s pass without a new failure (at
+most 5 min), then sends one message: detailed for one failure, one line per
+failure for several, cut below ntfy's 4 KB.
 
-**Content.** `<emoji> <event> · <stack>`, host, time, the state the job
-left the stack in and a classified reason (`notify.Reason`). No links, user
-names, image tags, digests or raw errors (`docs/security.md`).
+**Content.** `<emoji> <job type> failed · <stack>`, host, time, the state
+the job left the stack in and a classified reason (`notify.Reason`). No
+links, user names, image tags, digests or raw errors (`docs/security.md`).
 
 **Delivery.** ntfy JSON; retries with backoff from 1 min to 30 min; events
 older than 24 h are dropped.
-
-A stack muted on its Settings tab sends nothing.
-
-### Summary
-
-`notify.Summarizer` (own goroutine) sends a periodic summary on a cron
-schedule in `TZ` (default daily 07:00), covering the time since the last
-one, even when nothing happened (a missing summary means the manager is
-down).
-
-Content (`notify.BuildSummary`): a status line; **attention** for each
-present, not muted, not standby stack: incomplete restore, no repository,
-newest backup failed, no enabled backup schedule, no consistent backup
-within `stale_days` (default 2), degraded, or stopped unless a stop job
-stopped it (`store.StoppedOnPurpose`); then stacks with updates available
-(the summary runs the update check and hands the results to the web
-server). The intent drops what is intended (see "Stack intent"). Then
-counts and details for backups, downtime caused by jobs, updates, changes,
-restores, security events from the audit log, and data added per
-repository. Attention is never cut; the rest is cut below 4 KB.
-
-### Stack monitor
-
-`notify.Monitor` polls every present stack once a minute (read-only
-`StackOverview`, no `docker events`), skipping stacks with a running job.
-It reports **confirmed transitions** (3 polls in a row, 2 for "started"),
-stored in `stack_health` so a restart neither repeats nor misses one:
-
-| Transition | Event |
-|---|---|
-| any → degraded | `stack.degraded` |
-| started → stopped or not created | `stack.stopped` |
-| started → unreadable | `stack.unreadable` |
-| any → directory missing | `stack.missing` |
-| bad → started, after an alert | `stack.recovered` |
-
-No reminders; the first state seen is the baseline. A finished job that
-left the stack stopped on purpose, or failed and reported it, sets a new
-baseline. If no stack can be read (at least two stacks) for 3 polls, one
-host event says Docker cannot be read, and one when it answers again.
-
-### Stack intent
-
-Per stack on the Settings tab (issue #51, audit `stack.intent`):
-
-- **Backup**: *required* (default) or *not needed* (only a failed backup is
-  reported).
-- **Runs**: *always* (default); *on demand* (stopped is normal; instead of
-  a schedule, a backup after each run is expected: "changed since last
-  backup"); *standby* (nothing reported, listed with its note).
-
-The monitor sends nothing for standby stacks and no `stack.stopped` for
-on-demand ones. Job events are not affected. A disabled schedule is not an
-intent ("no backup schedule" stays as a reminder).
-
-### Admin mute
-
-"🔕 Mute" in the header mutes the notifications of the admin's **own**
-jobs: jobs created while it is active get `options.notify_muted`, and the
-monitor skips stacks those jobs touched. It ends 5 minutes after the
-admin's last non-poll request, on "Unmute", or on a manager restart (held
-in memory, `notify.Mutes`). Audited (`notify.mute`, `notify.unmute`).
 
 ## Scheduler
 

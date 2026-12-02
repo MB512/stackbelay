@@ -39,9 +39,9 @@ already trust until it has proven itself on your hosts.
   is unreachable, its updates fail without changing anything (#43).
 - **Schedules** (cron expressions) per stack for backups and updates, plus
   manual runs. Jobs are queued; one job per stack at a time.
-- **Overview**: what needs attention now (the summary's rules: failed or
-  stale backups, missing repository or schedule, degraded or stopped
-  stacks, available updates, each linked to where it is fixed), then
+- **Overview**: what needs attention now (failed or stale backups,
+  missing repository or schedule, degraded or stopped stacks, available
+  updates, each linked to where it is fixed), then
   every stack with its state (started, stopped, degraded, …), schedules,
   last backup and last update.
 - **Status page** per stack: containers with state, health and update
@@ -53,14 +53,9 @@ already trust until it has proven itself on your hosts.
   **global log view** of several stacks.
 - **Host cleanup**: removes stopped orphan containers and old unused
   images, with a preview; never volumes.
-- **Notifications** through [ntfy](https://ntfy.sh) for failed jobs,
-  rollbacks and stacks a job left down (successes optional), grouped when
-  several jobs finish together; per-stack mute, and a temporary mute for
-  admins while they work. A daily or weekly
-  **summary** of what needs attention, backups, downtime, updates,
-  changes, security events and the data added per repository. A
-  **stack monitor** reports stacks that degrade, stop or vanish outside
-  StackBelay's jobs, and when they run again.
+- **Notifications** of failed jobs through [ntfy](https://ntfy.sh),
+  urgent when a job left the stack down, grouped when several fail
+  together.
 - **Compose editor** and an opt-in **container shell** for admins.
 - **Multi-user** with per-stack rights (backup, restore, update, operate,
   logs);
@@ -191,8 +186,15 @@ Environment variables only.
 | `STACKBELAY_JOB_LOG_RETENTION` | logs of jobs that finished longer ago are deleted (the job list keeps them, without log), e.g. `720h` for 30 days, default `2160h` (90 days), `0` keeps them forever |
 | `STACKBELAY_CLEANUP_IMAGE_MIN_AGE` | host cleanup: keep unused untagged images pulled or replaced by an update less than this long ago, whole hours, default `168h` |
 | `STACKBELAY_ENABLE_SHELL` | `true` gives admins a shell in stack containers ("Shell" per container on the Status tab), default `false` |
+| `STACKBELAY_NTFY_URL` | URL of an [ntfy](https://ntfy.sh) topic, e.g. `https://ntfy.sh/my-secret-topic`: every failed job is reported there. Unset: no notifications. Test with `docker compose exec stackbelay /app/manager notify-test` |
+| `STACKBELAY_NTFY_TOKEN` | ntfy access token, if the topic needs one |
+| `STACKBELAY_BACKUP_MAX_AGE` | the overview lists a stack whose last good backup is older, e.g. `192h` for weekly backups, default `48h` |
 | `STACKBELAY_LOG_LEVEL` | `debug`, `info`, `warn`, `error` |
 | `TZ` | time zone of the schedules and of all times shown in the UI, e.g. `Europe/Berlin` (default UTC); an unknown zone stops the start |
+
+Notifications only report failed jobs, so a manager that is down stays
+silent. To notice that, watch `/healthz` with an uptime monitor (e.g.
+Uptime Kuma); it answers `200` while the manager and its database work.
 
 ## Security
 

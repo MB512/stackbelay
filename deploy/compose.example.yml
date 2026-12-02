@@ -45,6 +45,10 @@ services:
       # STACKBELAY_ALLOW_INSECURE_HTTP: "true"
       # Shells in stack containers for admins ("Shell" tab), off by default:
       # STACKBELAY_ENABLE_SHELL: "true"
+      # Push notifications of failed jobs through ntfy (test them with
+      # "docker compose exec stackbelay /app/manager notify-test"):
+      # STACKBELAY_NTFY_URL: https://ntfy.sh/my-secret-topic
+      # STACKBELAY_NTFY_TOKEN: tk_...
     ports:
       - "127.0.0.1:8080:8080"
     volumes:

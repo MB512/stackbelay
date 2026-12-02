@@ -23,41 +23,25 @@ All notable changes to StackBelay. The format is based on
 ### Added
 
 - **Overview** (#52): the start page is now called Overview and shows
-  what needs attention at the top, with the summary's rules, only for
-  the stacks the user may view, each item linked to where it is fixed.
-  "Check now" checks every running stack the user may update for new
-  images; the summary's update checks show up there too.
+  what needs attention at the top (failed or stale backups, no repository
+  or schedule, degraded or stopped stacks, incomplete restores, available
+  updates), only for the stacks the user may view, each item linked to
+  where it is fixed. "Check now" checks every running stack the user may
+  update for new images. A backup counts as stale after
+  `STACKBELAY_BACKUP_MAX_AGE` (default 48h).
 
 - **Stack intent** (#51): on a stack's Settings tab admins record that a
   stack needs no backup, runs only on demand, or is in standby (e.g.
-  restored from another host and waiting for the switch). The summary's
-  "needs attention" list and the stack monitor then leave out what is
-  intended; an on-demand stack is reported when it ran since its last
-  backup, standby stacks are listed in one line of the summary. The
-  stack list shows the intent.
+  restored from another host and waiting for the switch). The overview
+  then leaves out what is intended and lists standby stacks separately.
+  The stack list shows the intent.
 
-- **Notifications** through ntfy (#47): a message per failed backup,
-  update, compose change, restore, stack operation or host cleanup, per
-  rollback, and an urgent one when a failed job left services down that
-  ran before it; successes optional. Jobs that finish together are sent
-  as one message. Settings on the new Notifications admin page, with a
-  test message; stacks can be muted on their Settings tab.
-- **Notification summary** (#48), daily, weekly or on a cron schedule:
-  stacks that need attention (failed or stale backups, no repository or
-  schedule, degraded or stopped stacks, incomplete restores, available
-  updates), then backups, downtime, updates, changes, restores, security
-  events and the data added per repository. Sent even when nothing
-  happened, so a missing summary means StackBelay is not running.
-- **Stack monitor** (#49): every minute the state of each stack is read;
-  a stack that becomes degraded, stops without a Stop job, cannot be read
-  or whose directory is gone is reported once (after three polls), and
-  again when it runs. One host message instead when Docker answers for no
-  stack.
-- **Admin mute** (#50): admins can mute the notifications of their own
-  jobs while they work ("🔕 Mute" in the header, with a countdown). It
-  ends 5 minutes after their last page view; jobs started while muted stay
-  silent whenever they finish, and the stack monitor waits until the mute
-  has ended.
+- **Notifications of failed jobs** through ntfy (#47, #56): a message for
+  every failed job, saying whether it was rolled back, and an urgent one
+  when it left services down that ran before it. Jobs that fail together
+  are sent as one message. Configured with `STACKBELAY_NTFY_URL` (the
+  topic's URL) and `STACKBELAY_NTFY_TOKEN`; `manager notify-test` sends a
+  test message. To notice a manager that is down, monitor `/healthz`.
 
 ## [0.1.0] - 2026-11-24
 

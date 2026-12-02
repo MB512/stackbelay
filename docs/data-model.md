@@ -29,7 +29,6 @@ CREATE TABLE stacks (
   seen_present INTEGER NOT NULL DEFAULT 1,  -- migration 0017 (issue #27): the directory existed at some point; 0 only for an imported stack never restored here
   source_host TEXT NOT NULL DEFAULT '',     -- migration 0012: whose snapshots it lists/restores; '' = this host
   repository_id INTEGER REFERENCES repositories(id), -- migration 0018 (issue #39): NULL = no repository
-  notify_muted INTEGER NOT NULL DEFAULT 0,  -- migration 0019 (issue #47): 1 = no event messages for the stack
   backup_intent TEXT NOT NULL DEFAULT 'required', -- migration 0022 (issue #51): 'required' | 'not_needed'
   run_intent  TEXT NOT NULL DEFAULT 'always',     -- migration 0022: 'always' | 'on_demand' | 'standby'
   standby_note TEXT NOT NULL DEFAULT ''           -- migration 0022: admin note, kept only while run_intent = 'standby'
@@ -89,7 +88,7 @@ CREATE TABLE jobs (
   trigger       TEXT NOT NULL,              -- manual | schedule
   requested_by  INTEGER REFERENCES users(id), -- NULL for schedule
   state         TEXT NOT NULL,              -- queued | running | succeeded | failed | cancelled
-  options       TEXT NOT NULL DEFAULT '{}', -- JSON (snapshot id, no_backup, notify_muted (issue #50), ...)
+  options       TEXT NOT NULL DEFAULT '{}', -- JSON (snapshot id, no_backup, ...)
   snapshot_id   TEXT,
   error         TEXT,
   queued_at     TEXT NOT NULL,
@@ -104,7 +103,7 @@ CREATE INDEX jobs_stack_state ON jobs(stack_id, state);
 --                                         services_down (failed backup/update/compose apply/restore: services that ran
 --                                         before the job and do not run after it; issue #47),
 --                                         stack_stopped_at / stack_started_at (when the job stopped the running
---                                         stack and started it again; the downtime of the summary, issue #48)
+--                                         stack and started it again)
 --   UNIQUE INDEX jobs_one_running_per_stack ON jobs(stack_id) WHERE state = 'running'
 -- migration 0011 (tables rebuilt, see below):
 --   CHECK ((stack_id IS NULL) = (type = 'cleanup'))
@@ -129,37 +128,10 @@ CREATE TABLE audit_log (
   detail     TEXT                           -- never contains secrets
 );
 
-CREATE TABLE notify_settings (            -- migration 0019 (issue #47): exactly one row
-  id         INTEGER PRIMARY KEY CHECK (id = 1),
-  server_url TEXT NOT NULL DEFAULT 'https://ntfy.sh',
-  topic      TEXT NOT NULL DEFAULT '',      -- '' = notifications off
-  auth_enc   BLOB,                          -- AES-GCM: {"token"} or {"user","password"}; NULL = no auth
-  events     TEXT NOT NULL DEFAULT '{}',    -- JSON: event key -> on/off; a missing key has its default
-  -- migration 0020 (issue #48):
-  summary_cron    TEXT NOT NULL DEFAULT '0 7 * * *', -- when the summary is sent (manager's TZ)
-  stale_days      INTEGER NOT NULL DEFAULT 2,         -- summary: no consistent backup for longer = stale
-  summary_sent_at TEXT                                -- start of the next summary's period; NULL until notifications are set up
-) STRICT;
-
-CREATE TABLE notify_events (              -- migration 0019, rebuilt by 0021: outbox of the notifier
+CREATE TABLE notify_events (              -- migration 0019, rebuilt by 0023: outbox of the notifier
   id         INTEGER PRIMARY KEY,
   created_at TEXT NOT NULL,
-  job_id     TEXT REFERENCES jobs(id) ON DELETE CASCADE,       -- a finished job (kind '')
-  stack_id   INTEGER REFERENCES stacks(id) ON DELETE CASCADE,  -- stack events; NULL = the whole host
-  kind       TEXT NOT NULL DEFAULT '',      -- '' = job event, else the monitor's event key (stack.degraded, ...)
-  detail     TEXT NOT NULL DEFAULT '{}',    -- JSON for the message (services running, problems, ...)
-  CHECK ((job_id IS NOT NULL) = (kind = ''))
-) STRICT;
-
-CREATE TABLE stack_health (               -- migration 0021 (issue #49): the stack monitor's view
-  stack_id        INTEGER PRIMARY KEY REFERENCES stacks(id) ON DELETE CASCADE,
-  state           TEXT NOT NULL,             -- confirmed: started, degraded, stopped, unknown, missing
-  since           TEXT NOT NULL,
-  alerted         INTEGER NOT NULL DEFAULT 0, -- an alert went out for the current bad state
-  candidate       TEXT NOT NULL DEFAULT '',  -- a different state seen in the last polls
-  candidate_since TEXT NOT NULL DEFAULT '',
-  candidate_count INTEGER NOT NULL DEFAULT 0,
-  last_job_id     TEXT NOT NULL DEFAULT ''   -- newest finished job the monitor has seen
+  job_id     TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE  -- a finished job
 ) STRICT;
 ```
 
@@ -203,8 +175,6 @@ CREATE TABLE stack_health (               -- migration 0021 (issue #49): the sta
 - Changing a repository's `location` deletes its cached snapshots. A
   repository can be deleted only while no stack references it
   (`store.ErrInUse`); its cached snapshots go with it.
-- `notify_settings.auth_enc`: AES-256-GCM of the ntfy credentials with
-  associated data `notify_settings:id=1`.
 - `notify_events` is written in the same transaction that records a job's
   final state (`FinishJob`, and `ImportJob` for a final job), so no
   finished job is missed; the notifier deletes the rows once sent or
