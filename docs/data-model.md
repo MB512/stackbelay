@@ -168,8 +168,8 @@ CREATE TABLE stack_health (               -- migration 0021 (issue #49): the sta
 - Admin: may manage users, stacks, repositories, schedules, and may do
   everything on every stack.
 - Non-admin: may start a backup only if `can_backup`, a restore only if
-  `can_restore` for that stack, an update only if `can_update`, a stop,
-  start or restart only if `can_operate`, and may view its live container
+  `can_restore` for that stack, an update only if `can_update`, an up,
+  start, restart, stop or down only if `can_operate`, and may view its live container
   logs only if `can_logs` (logs are not redacted). Viewing a stack's
   status/snapshots requires at least one of the flags.
 - Checks happen server-side on every request and again when the job is created.
@@ -183,14 +183,9 @@ CREATE TABLE stack_health (               -- migration 0021 (issue #49): the sta
 ## Notes
 
 - Timestamps: UTC, RFC 3339 strings.
-- Secrets key: 32 bytes, base64, from `STACKBELAY_SECRET_KEY`,
-  `STACKBELAY_SECRET_KEY_FILE` or `<data>/secret.key` (generated on a fresh
-  install only). Losing it means losing access to stored repo credentials.
 - `meta.key_check`: AES-256-GCM of `key check` with associated data
-  `key-check`. Checked by `store.Open`; a key that does not open it is
-  refused (`store.ErrKeyMismatch`). Written on first open; if the database
-  already has a repository, only after its secret decrypted.
-- The associated data contains no product name (issue #44).
+  `key-check`, see "Secret key" in architecture.md. Losing the key means
+  losing the stored credentials.
 - Migrations: numbered SQL files (`internal/store/migrations/NNNN_name.sql`)
   embedded via `embed`, applied at startup, each in its own transaction, and
   recorded in `schema_migrations`. Never edit an applied migration; add a new
@@ -223,31 +218,26 @@ CREATE TABLE stack_health (               -- migration 0021 (issue #49): the sta
   allows at most one `running` job per stack, enforced by SQLite itself.
   `ClaimNextJob` starts the oldest queued job whose stack is free, up to a
   global limit of running jobs. A stack has at most one queued job per type.
-- Imported stacks (issue #1): `CreateImportedStack` adds a stack whose name
-  comes from a repository's snapshot paths (validated, no directory yet):
-  `present = 0`, `seen_present = 0`, `source_host` = the host it is imported
-  from. Its first restore creates the directory and sets `present = 1`.
-  If a record of that name exists and is unused (`store.StackReusable`:
-  not present, no repository, permissions, schedules, queued or running
-  jobs; the state `ForgetStack` leaves, issue #38), the import reuses it
-  instead of failing with `ErrConflict`.
-- Removed stacks (issue #54): a record in that same state is "removed"
-  (`Stack.Removed`, SQL condition `stackRemoved` in `store/stacks.go`,
-  computed, no column). `ListStacks` and `StackSummaries` leave it out;
-  `StackByName` still finds it (the import and the 404 check need it).
-  Stack records are still never deleted.
-- Every running job counts against the limit of running jobs
-  (`STACKBELAY_MAX_JOBS`, issue #36). Downtime
-  slots are not in the database but in the job directories (see
-  "Downtime slots" in architecture.md).
-- Host jobs (issue #19, only `cleanup`) have `stack_id` NULL and run alone:
+- Stack records are never deleted. Imported stacks (`CreateImportedStack`)
+  start with `present = 0`, `seen_present = 0` and `source_host` set; the
+  first restore sets `present = 1`. A record with no directory,
+  repository, permissions, schedules, queued or running jobs is
+  **removed** (`Stack.Removed`, SQL condition `stackRemoved` in
+  `store/stacks.go`, computed, no column; the state `ForgetStack` leaves):
+  `ListStacks` and `StackSummaries` leave it out, `StackByName` still finds
+  it, and an import of the name reuses it (`StackReusable`) instead of
+  failing with `ErrConflict`.
+- Every running job counts against `STACKBELAY_MAX_JOBS`. Downtime slots
+  are not in the database but in the job directories (see "Downtime
+  slots" in architecture.md).
+- Host jobs (only `cleanup`) have `stack_id` NULL and run alone:
   one starts only when no job runs, and no stack job starts while one runs
   or while one is queued before it (no starving). The partial unique index
   `jobs_one_running_host` allows one running host job; the rest is
   `ClaimNextJob`'s rule (claims are `BEGIN IMMEDIATE`, so serialized). Host
   schedules (`stack_id` NULL) queue them.
-- Migration 0011 rebuilt `jobs`, `job_compose` and `schedules` (SQLite
-  cannot drop `NOT NULL`). `job_compose` is saved and rebuilt first:
-  dropping `jobs` with foreign keys on would otherwise delete its rows
-  through `ON DELETE CASCADE`.
+- A migration that rebuilds `jobs` (SQLite cannot change constraints in
+  place) must save and rebuild `job_compose` first: dropping `jobs` with
+  foreign keys on deletes its rows through `ON DELETE CASCADE` (see
+  migration 0011).
 - Job logs live in files (`/data/jobs/<id>/log.txt`), not in the DB.
