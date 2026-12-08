@@ -106,6 +106,9 @@ type pageData struct {
 	// GlobalLogs shows the "Logs" link in the header (the user has the
 	// logs right on some stack); set by render.
 	GlobalLogs bool
+	// Wide lets the page use more width than the default 60rem, for a wide
+	// table such as the overview's stack list (issue #59).
+	Wide bool
 }
 
 // render executes a page into a buffer first, so a template error never

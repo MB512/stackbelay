@@ -37,7 +37,7 @@
     </nav>
     {{- end}}
   </header>
-  <main>
+  <main{{if .Wide}} class="wide"{{end}}>
     {{- if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
     {{- if .Info}}<p class="info" role="status">{{.Info}}</p>{{end}}
     {{template "content" .}}

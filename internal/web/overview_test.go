@@ -106,3 +106,18 @@ func TestOverviewSkipsRemovedDirectory(t *testing.T) {
 		t.Errorf("attention:\n%s", r.body)
 	}
 }
+
+// The overview's stack list needs more width than other pages (issue #59).
+func TestOverviewWideLayout(t *testing.T) {
+	e, _, _ := setupJobsEnv(t)
+	e.setupStatus()
+	r := e.get("/")
+	expect(t, r, http.StatusOK, "")
+	if !strings.Contains(r.body, `<main class="wide">`) {
+		t.Errorf("overview lacks the wide layout:\n%s", r.body)
+	}
+	r = e.get("/stacks/web")
+	if strings.Contains(r.body, `<main class="wide">`) {
+		t.Errorf("status page has the wide layout")
+	}
+}

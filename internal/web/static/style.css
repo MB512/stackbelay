@@ -26,6 +26,7 @@ header nav { display: flex; gap: 1rem; align-items: center; }
 header form { margin: 0; }
 .brand { font-weight: 700; color: var(--fg); text-decoration: none; }
 main { max-width: 60rem; margin: 1.5rem auto; padding: 0 1.2rem; }
+main.wide, main.wide + footer { max-width: 80rem; }
 footer { max-width: 60rem; margin: 2rem auto 1rem; padding: 0 1.2rem; }
 a { color: var(--accent); }
 .card {
