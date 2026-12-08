@@ -756,7 +756,7 @@ a time):
 | not created | no containers |
 | started | every service runs (and is healthy, if it has a healthcheck) |
 | stopped | no container runs |
-| degraded | some services run, or one is unhealthy or restarting (one-shot services that exited 0 are ignored) |
+| degraded | some services run, or one is unhealthy or restarting (one-shot services that exited 0 are ignored, and so are stopped containers of services not in the compose file, issue #60) |
 | legacy (compose v1) | containers from docker-compose v1, see "Stack discovery" |
 | unknown | reading the state failed |
 

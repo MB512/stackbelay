@@ -44,6 +44,11 @@ func TestClassifyStack(t *testing.T) {
 			"degraded", "app-1 is unhealthy"},
 		{"restarting", []string{"app"}, []docker.Container{{Name: "app-1", Service: "app", State: "restarting"}},
 			"degraded", "app-1 is restarting"},
+		{"stopped container of a removed service (issue #60)", []string{"app"},
+			[]docker.Container{run("app"), exited("importer", 137)}, "started", ""},
+		{"restarting container of a removed service", []string{"app"},
+			[]docker.Container{run("app"), {Name: "old-1", Service: "old", State: "restarting"}}, "degraded", "old-1 is restarting"},
+		{"only an orphan runs", []string{"app"}, []docker.Container{exited("app", 1), run("old")}, "degraded", "app is not running"},
 		{"scaled service with one running replica", []string{"app"},
 			[]docker.Container{run("app"), {Name: "app-2", Service: "app", State: "exited", ExitCode: 2}}, "started", ""},
 	}

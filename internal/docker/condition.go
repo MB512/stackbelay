@@ -23,15 +23,18 @@ const (
 //
 // Containers that exited with code 0 while others run are one-shot
 // services (init, migrations) and are ignored. A container whose health
-// is "starting" counts as running.
+// is "starting" counts as running. Only services of the compose file
+// (active profiles) must run: a stopped container of another service (an
+// orphan left by a compose change, or an inactive profile) is no problem;
+// a running one still counts, unhealthy or restarting included (issue #60).
 func (ov Overview) Condition() (Condition, []string) {
 	if len(ov.Containers) == 0 {
 		return ConditionNotCreated, nil
 	}
-	type service struct{ running, done bool }
+	type service struct{ running, done, configured bool }
 	services := map[string]*service{}
 	for _, name := range ov.Services {
-		services[name] = &service{}
+		services[name] = &service{configured: true}
 	}
 	var problems []string
 	anyRunning := false
@@ -57,7 +60,7 @@ func (ov Overview) Condition() (Condition, []string) {
 		return ConditionStopped, nil
 	}
 	for _, name := range slices.Sorted(maps.Keys(services)) {
-		if svc := services[name]; !svc.running && !svc.done {
+		if svc := services[name]; svc.configured && !svc.running && !svc.done {
 			problems = append(problems, name+" is not running")
 		}
 	}
