@@ -62,6 +62,7 @@ services:
       - ./data:/data
       # Optional, see above:
       # - /etc/stackbelay/secret.key:/run/secrets/stackbelay.key:ro
-      # Optional: registry credentials for private images (README,
-      # "Private registries"); passed read-only to the workers.
+      # Optional: registry credentials for private images
+      # (docs/configuration.md, "Private registries"); passed read-only to
+      # the workers.
       # - /etc/stackbelay/docker:/root/.docker:ro

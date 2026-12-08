@@ -140,7 +140,7 @@ attackers reaching the UI, a leaked database file.
    restore, permission, schedule and repository changes (create, change,
    initialize, delete, a stack's choice). No secrets in entries.
 10. **TLS.** The app speaks plain HTTP and is meant to run behind a reverse
-    proxy that terminates TLS; the README says so prominently. Login over
+    proxy that terminates TLS; the README's quick start says so. Login over
     plain HTTP is refused unless `STACKBELAY_ALLOW_INSECURE_HTTP=true`.
 11. **Restore safety.** Every restore runs in place (issue #33) and
     overwrites the stack directory; its way back is the `pre-restore`
@@ -157,8 +157,8 @@ attackers reaching the UI, a leaked database file.
     manager's stack brings back a matching key and database; the backup is
     protected by the restic repository password. Users who want the key in
     no backup at all set `STACKBELAY_SECRET_KEY_FILE` to a file outside
-    `STACKS_ROOT` (optional hardening, documented in the README). Either
-    way the README tells users to keep a copy of the key elsewhere.
+    `STACKS_ROOT` (optional hardening, documented in `docs/hardening.md`).
+    Either way the README tells users to keep a copy of the key elsewhere.
 
 13. **Container shell.** Off unless the operator sets
     `STACKBELAY_ENABLE_SHELL=true`; then the links and routes exist for admins
