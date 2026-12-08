@@ -1,6 +1,6 @@
 # Notifications
 
-![Notification on a phone](images/notification.png)
+<img src="images/notification.png" alt="Notification on a phone" width="360">
 
 ## Failed jobs
 
